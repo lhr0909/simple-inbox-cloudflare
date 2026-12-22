@@ -400,6 +400,7 @@ function ThreadRow({
         className="flex shrink-0 items-start pt-[1.375rem] pl-4"
         onPointerDownCapture={(event) => {
           shiftPressed.current = event.shiftKey
+          if (event.shiftKey) window.getSelection()?.removeAllRanges()
         }}
       >
         <Checkbox
