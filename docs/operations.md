@@ -444,6 +444,36 @@ Investigate using request IDs, timestamps, safe states, and error codes. Do not 
 addresses, raw MIME, attachment bytes, auth headers, cookie values, setup tokens, or R2 keys into
 logs, tickets, or change records.
 
+### Rows read
+
+D1 bills each row that a statement reads, including rows it reads and then discards. Compare D1
+Insights for the same length of time before and after a deployment that changes a query or an index:
+
+```sh
+wrangler d1 insights simple-inbox-cf-db --sort-by reads --time-period 1d --limit 20
+```
+
+This command only reads query statistics, but it needs an authenticated Wrangler. The dashboard shows
+the same figures under **D1 → simple-inbox-cf-db → Metrics**.
+
+1. Save the output before the deployment, then again one full day after it.
+2. For each statement, divide the total rows read by the number of runs.
+3. Compare that figure with the budgets in `packages/db/test/rows-read.test.ts` and
+   `packages/mail/test/rows-read.test.ts`.
+
+These statements still read more as mail accumulates:
+
+- The mailbox list with folder counts reads every message in the caller's mailboxes, about two rows
+  for each message.
+- Other inbound, the unread filter, Archive, Starred, Spam, and Trash read every conversation until
+  they fill a page.
+- Search reads every match in all mailboxes.
+- An email that refers to no stored message reads its mailbox's conversations of the last 14 days.
+- The first answer to a conversation that you started reads the whole search table once.
+
+Everything else that runs for each email or each API request should stay flat. If it grows, check that
+all migrations are applied.
+
 ## Upgrades and rollback
 
 For an upgrade, review dependency/configuration/migration changes, back up D1 when warranted, run
@@ -515,3 +545,13 @@ Uploads created using an API token can be continued and attached only by that sa
 owner's web session. Tokens cannot take over existing session uploads or another token's uploads.
 Completed uploads and mail remain retained indefinitely. Public attachment links remain bearer
 capabilities independent of API-token grants and revocation.
+
+## Row-read indexes upgrade
+
+Migration `0010_row_read_indexes.sql` adds three indexes and changes no data. It follows 0009, and it
+reads each conversation and message a few times while it builds the indexes. The Worker returns the
+same results with or without the indexes, so the previous Worker can run after the migration.
+
+To remove the indexes, deploy the previous Worker first, then drop `threads_mailbox_order_idx`,
+`messages_provider_message_idx`, and `messages_outbound_raw_idx`. No mail is lost. Wrangler still records 0010 as applied, so create
+the indexes again by hand before you return to this version.
