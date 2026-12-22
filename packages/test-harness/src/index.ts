@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { access, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import {
   MailboxScopedRepository,
   UploadedFileRepository,
 } from '@cloudflare-inbox/db'
-import { seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
+import { removeSyntheticMailbox, seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
 import {
   createTestHarness,
   type TestHarness,
@@ -201,6 +201,40 @@ function buildOptions(configPath: string): TestHarnessOptions {
       },
     ],
   }
+}
+
+export async function storeHarnessApiToken(
+  harness: InboxTestHarness,
+  row: { id: string; name?: string; createdAt?: number; expiresAt?: number },
+): Promise<string> {
+  const token = `stored-token-${randomUUID()}`
+  const { DB } = await harness.worker.getEnv()
+  const now = Date.now()
+  await seedSyntheticInbox(DB, {
+    apiTokens: [
+      {
+        createdAt: now,
+        name: 'Stored agent',
+        scopes: 1,
+        tokenDigest: digestToken(token),
+        userId: TEST_IDS.user,
+        ...row,
+      },
+    ],
+    mailboxes: [],
+    now,
+    users: [],
+  })
+  return token
+}
+
+export async function removeHarnessMailbox(
+  harness: InboxTestHarness,
+  mailboxId: string,
+  removed: 'mailbox' | 'memberships',
+): Promise<void> {
+  const { DB } = await harness.worker.getEnv()
+  await removeSyntheticMailbox(DB, mailboxId, removed)
 }
 
 export async function readHarnessUpload(harness: InboxTestHarness, id: string) {

@@ -84,4 +84,38 @@ describe('API token lifecycle and mailbox grants', () => {
     ).toBe(false)
     expect((await tokens.list()).find((token) => token.id === 'token')?.mailboxIds).toEqual([])
   })
+
+  it('resolves only the selected inboxes that the user still belongs to', async () => {
+    const { db, tokens, auth } = setup()
+    insertMailbox(db.sqlite, 'second', 'second@example.test')
+    insertMember(db.sqlite, 'second', 'owner')
+    await tokens.create({ ...input, mailboxIds: ['allowed', 'second'] })
+    const reach = async () => (await auth.findApiToken(SHA_A, 'read', NOW))?.mailboxIds
+
+    expect(await reach()).toEqual(['allowed', 'second'])
+    db.sqlite.prepare("DELETE FROM mailbox_members WHERE mailbox_id = 'second'").run()
+    expect(await reach()).toEqual(['allowed'])
+    insertMember(db.sqlite, 'second', 'other')
+    expect(await reach()).toEqual(['allowed'])
+  })
+
+  it('lists and revokes rows whose times and scopes are not whole numbers', async () => {
+    const { db, tokens } = setup()
+    const insert = db.sqlite.prepare(`
+      INSERT INTO api_tokens (id, user_id, token_digest, name, scopes, created_at, expires_at)
+      VALUES (?, 'owner', ?, 'Agent', ?, ?, ?)
+    `)
+    insert.run('text-times', SHA_A, 1, 'yesterday', 'zero')
+    insert.run('fractional-scopes', SHA_B, 1.5, NOW, null)
+    const far = Date.parse('9999-12-31T23:59:59.999Z')
+
+    expect(await tokens.list()).toEqual([
+      expect.objectContaining({ id: 'text-times', createdAt: far, expiresAt: far }),
+      expect.objectContaining({ id: 'fractional-scopes', scopes: ['read'] }),
+    ])
+    for (const id of ['text-times', 'fractional-scopes']) {
+      expect(await tokens.revoke(id, NOW), id).toBe(true)
+    }
+    expect((await tokens.list()).map((token) => token.revokedAt)).toEqual([far, NOW])
+  })
 })
