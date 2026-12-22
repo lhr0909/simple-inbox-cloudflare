@@ -115,9 +115,9 @@ export type ApiTokenCreateRequest = z.infer<typeof ApiTokenCreateRequestSchema>
 export const ApiTokenSummarySchema = z
   .object({
     id: ApiTokenIdSchema,
-    name: z.string().min(1).max(100),
+    name: z.string(),
     scopes: ApiTokenScopesSchema,
-    mailboxIds: z.array(MailboxIdSchema).nullable(),
+    mailboxIds: z.array(z.string()).nullable(),
     createdAt: IsoDateTimeSchema,
     expiresAt: IsoDateTimeSchema.nullable(),
     revokedAt: IsoDateTimeSchema.nullable(),

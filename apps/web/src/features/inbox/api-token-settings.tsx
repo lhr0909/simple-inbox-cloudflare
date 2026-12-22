@@ -96,7 +96,9 @@ export function ApiTokenSettings() {
     setBusy(true)
     setError(null)
     try {
-      const response = await fetch(`/api/v1/auth/api-tokens/${id}`, { method: 'DELETE' })
+      const response = await fetch(`/api/v1/auth/api-tokens/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
       if (!response.ok) throw new Error('Revoke failed')
       setTokens((current) =>
         current.map((token) =>

@@ -324,13 +324,10 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "example": "01996f7a-7bcd-7abc-8def-8123456789ab"
           },
           "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
+            "type": "string"
           },
           "scopes": {
             "type": "array",
@@ -344,9 +341,7 @@
           "mailboxIds": {
             "type": ["array", "null"],
             "items": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-              "example": "01996f7a-7bcd-7abc-8def-1123456789ab"
+              "type": "string"
             }
           },
           "createdAt": {
@@ -2280,7 +2275,6 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "example": "01996f7a-7bcd-7abc-8def-8123456789ab"
             },
             "required": true,
