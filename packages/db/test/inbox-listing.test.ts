@@ -70,7 +70,11 @@ describe('inbox listing results', () => {
   it.each(['all', 'support'] as const)(
     'counts each folder and unread message for the %s token',
     async (scope) => {
-      const summaries = await actor(await seed(), scope).listMailboxes()
+      const inbox = actor(await seed(), scope)
+      const summaries = await inbox.listMailboxes()
+      expect(await inbox.listMailboxAccess()).toEqual(
+        summaries.map(({ address, id, role }) => ({ address, id, role })),
+      )
       const count = (mailbox: string, folder: ThreadFolder) =>
         MAIL[mailbox]!.filter(([, states]) => FOLDERS[folder](states)).length
       expect(

@@ -98,6 +98,10 @@ describe.each([
     expect(await rowsRead(() => inbox().listMailboxes())).toBeLessThan(messages * 4 * 3 + 50)
   })
 
+  it('lists mailbox access without reading any mail', async () => {
+    expect(await rowsRead(() => inbox().listMailboxAccess())).toBeLessThan(MAILBOXES.length * 5)
+  })
+
   it('searches without repeating the match for every conversation', async () => {
     const rows = await rowsRead(() => inbox().searchThreads({ mailboxId: SUPPORT, query: 'body' }))
     expect(rows).toBeLessThan(size.conversations * 3 * 4 * 3 + 1_500)
