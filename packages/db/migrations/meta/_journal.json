@@ -71,6 +71,13 @@
       "when": 1790999342617,
       "tag": "0009_scoped_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797923715632,
+      "tag": "0010_row_read_indexes",
+      "breakpoints": true
     }
   ]
 }

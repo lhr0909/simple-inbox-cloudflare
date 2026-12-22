@@ -69,12 +69,44 @@ describe.each([
   })
 
   it('reads a few rows for each unknown reference', async () => {
-    const references = Array.from({ length: 100 }, (_, index) => `<unknown-${index}@example.test>`)
+    const references = Array.from({ length: 20 }, (_, index) => `<unknown-${index}@example.test>`)
     metered.takeRowsRead()
     expect(
       await new D1MailStore(metered.binding).findThreadByMessageIds(SUPPORT, references),
     ).toBeUndefined()
-    expect(metered.takeRowsRead()).toBeLessThan(500)
+    expect(metered.takeRowsRead()).toBeLessThan(100)
+  })
+
+  it('forwards without reading other conversations or mailboxes', async () => {
+    await database.binding
+      .prepare(`WITH RECURSIVE discovered(n) AS (
+          SELECT 1 UNION ALL SELECT n + 1 FROM discovered WHERE n < ?)
+        INSERT INTO mailboxes (id, address, created_at, updated_at)
+        SELECT 'discovered-' || n, 'discovered-' || n || '@example.test', 1, 1 FROM discovered
+        WHERE true ON CONFLICT DO NOTHING`)
+      .bind(size.conversations)
+      .run()
+    await database.binding
+      .prepare(`UPDATE messages SET forward_state = 'pending', retryability = 'retryable',
+          forward_attempted_at = NULL, provider_error_code = NULL WHERE id = 'message-0-9-2'`)
+      .run()
+    const store = new D1MailStore(metered.binding)
+    const claim = () => store.claimPendingForward({ messageId: 'message-0-9-2', now: NOW + 1e9 })
+    const forwardTo = (address: string | null) =>
+      database.binding
+        .prepare('UPDATE mailboxes SET forward_to = ? WHERE id = ?')
+        .bind(address, SUPPORT)
+        .run()
+
+    metered.takeRowsRead()
+    expect(await store.findLatestOwnerForward(SUPPORT, 'thread-0-9')).toBe(
+      '<provider-message-0-9-0@example.test>',
+    )
+    await forwardTo(null)
+    expect(await claim()).toBe(false)
+    await forwardTo('owner@example.test')
+    expect(await claim()).toBe(true)
+    expect(metered.takeRowsRead()).toBeLessThan(30)
   })
 
   it('recognizes a reply it already relayed without reading the mailbox', async () => {
