@@ -169,3 +169,31 @@ describe.each([
     ).toBeLessThan(10)
   })
 })
+
+it('pages through a long run of equal dates for the cost of each page', async () => {
+  const mailboxId = 'mailbox_d'
+  await database.binding
+    .prepare('UPDATE threads SET last_message_at = ? WHERE mailbox_id = ?')
+    .bind(NOW, mailboxId)
+    .run()
+  const repository = new MailboxScopedRepository(metered.binding, { userId: OWNER })
+  const ids: string[] = []
+  const pages: number[] = []
+  let cursor: string | null | undefined
+  while (cursor !== null) {
+    const from = cursor === undefined ? {} : { cursor }
+    pages.push(
+      await rowsRead(async () => {
+        const page = await repository.listThreads({ ...from, folder: 'all', limit: 50, mailboxId })
+        ids.push(...page.items.map(({ id }) => id))
+        cursor = page.nextCursor
+      }),
+    )
+  }
+  expect(ids).toEqual(
+    Array.from({ length: LARGE }, (_, number) => `thread-3-${number}`)
+      .sort()
+      .reverse(),
+  )
+  expect(Math.max(...pages)).toBeLessThan(2_300)
+})

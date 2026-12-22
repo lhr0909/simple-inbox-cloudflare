@@ -1,4 +1,4 @@
-import { createInboxDatabase, mailboxes, messages } from '@cloudflare-inbox/db'
+import { createInboxDatabase, mailboxes, messages, threads } from '@cloudflare-inbox/db'
 import { seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
 import {
   meterRowsRead,
@@ -77,6 +77,29 @@ describe.each([
       await new D1MailStore(metered.binding).findThreadByMessageIds(SUPPORT, references),
     ).toBeUndefined()
     expect(metered.takeRowsRead()).toBeLessThan(100)
+  })
+
+  it('looks up a new or a common subject without reading the other recent conversations', async () => {
+    await createInboxDatabase(database.binding)
+      .update(threads)
+      .set({ normalizedSubject: 'invoice' })
+      .where(eq(threads.mailboxId, 'mailbox_b'))
+    const store = new D1MailStore(metered.binding)
+    const candidates = (normalizedSubject: string) =>
+      store.listSubjectThreadCandidates({
+        mailboxId: 'mailbox_b',
+        normalizedSubject,
+        receivedAt: NOW + 1e9,
+        windowMs: 2e9,
+      })
+
+    metered.takeRowsRead()
+    expect(await candidates('never seen before')).toEqual([])
+    expect(metered.takeRowsRead()).toBeLessThan(5)
+    expect((await candidates('invoice')).map(({ threadId }) => threadId)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `thread-1-${size.conversations - 1 - index}`),
+    )
+    expect(metered.takeRowsRead()).toBeLessThan(350)
   })
 
   it('forwards without reading other conversations or mailboxes', async () => {
