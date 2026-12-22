@@ -1,0 +1,98 @@
+import { seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
+import {
+  meterRowsRead,
+  openLocalD1,
+  seedSyntheticConversations,
+  type MeteredD1,
+} from '@cloudflare-inbox/db/testing-d1'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { D1MailStore } from '../src/services/mail-store'
+import { NOW } from './support/fakes'
+
+const OWNER = 'user_owner'
+const SUPPORT = 'mailbox_support'
+const MAILBOXES = [SUPPORT, 'mailbox_b']
+const SMALL = 100
+const LARGE = 4 * SMALL
+
+let database: Awaited<ReturnType<typeof openLocalD1>>
+let metered: MeteredD1
+
+beforeAll(async () => {
+  database = await openLocalD1()
+  metered = meterRowsRead(database.binding)
+  await seedSyntheticInbox(database.binding, {
+    mailboxes: MAILBOXES.map((id) => ({
+      address: `${id}@example.test`,
+      forwardTo: null,
+      id,
+      ownerUserId: OWNER,
+      senderAlias: null,
+    })),
+    now: NOW,
+    users: [{ email: 'owner@example.test', id: OWNER }],
+  })
+}, 60_000)
+
+afterAll(() => database.close())
+
+describe.each([
+  { conversations: SMALL, offset: 0 },
+  { conversations: LARGE, offset: SMALL },
+])('rows an email reads with $conversations conversations in every mailbox', (size) => {
+  beforeAll(
+    () =>
+      seedSyntheticConversations(database.binding, {
+        conversations: size.conversations - size.offset,
+        firstSentAt: NOW,
+        mailboxIds: MAILBOXES,
+        offset: size.offset,
+        ownerUserId: OWNER,
+      }),
+    60_000,
+  )
+
+  it('finds the conversation of a reply by any Message-ID it was sent under', async () => {
+    const store = new D1MailStore(metered.binding)
+    metered.takeRowsRead()
+    expect(await store.findThreadByMessageIds(SUPPORT, ['<message-0-7-0@example.test>'])).toBe(
+      'thread-0-7',
+    )
+    expect(
+      await store.findThreadByMessageIds(SUPPORT, ['<provider-message-0-8-1@example.test>']),
+    ).toBe('thread-0-8')
+    expect(
+      await store.findThreadByMessageIds('mailbox_b', ['<message-0-7-0@example.test>']),
+    ).toBeUndefined()
+    expect(metered.takeRowsRead()).toBeLessThan(20)
+  })
+
+  it('reads a few rows for each unknown reference', async () => {
+    const references = Array.from({ length: 100 }, (_, index) => `<unknown-${index}@example.test>`)
+    metered.takeRowsRead()
+    expect(
+      await new D1MailStore(metered.binding).findThreadByMessageIds(SUPPORT, references),
+    ).toBeUndefined()
+    expect(metered.takeRowsRead()).toBeLessThan(500)
+  })
+
+  it('recognizes a reply it already relayed without reading the mailbox', async () => {
+    const store = new D1MailStore(metered.binding)
+    const digest = (number: number) => number.toString(16).padStart(64, '0')
+    const relayed = { mailboxId: SUPPORT, rawSha256: digest(1e9 + 3 * 7 + 1) }
+    metered.takeRowsRead()
+    expect(await store.hasRawProjection({ ...relayed, direction: 'outbound' })).toBe(true)
+    expect(
+      await store.hasRawProjection({ ...relayed, direction: 'outbound', mailboxId: 'mailbox_b' }),
+    ).toBe(false)
+    expect(
+      await store.hasRawProjection({
+        direction: 'outbound',
+        mailboxId: SUPPORT,
+        rawSha256: digest(1e9 + 3 * 7),
+      }),
+    ).toBe(false)
+    expect(metered.takeRowsRead()).toBeLessThan(10)
+  })
+})
