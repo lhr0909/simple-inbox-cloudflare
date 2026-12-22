@@ -115,6 +115,11 @@ describe('isolated HTML email documents', () => {
     expect(html).toContain("type:'simple-inbox-html',ok:true")
   })
 
+  it('renders unpaired surrogates and very deep nesting instead of throwing', () => {
+    expect(renderEmailDocument('<p>\uDC00\uDC00 text</p>', [])).toContain(' text</p>')
+    expect(renderEmailDocument(`${'<div>'.repeat(10_000)}deep`, [])).toContain('<div>deep</div>')
+  })
+
   it('falls back for absent HTML and refuses oversized previews', async () => {
     expect(await htmlPreviewResponse(null, 404).text()).toContain('ok:false')
     expect(() => renderEmailDocument('x'.repeat(4_000_001), [])).toThrow('request_too_large')
