@@ -531,6 +531,13 @@ In a terminal, Wrangler asks before it applies the migrations. To stop the deplo
 Ctrl+C. Do not answer "no". Wrangler then skips the migrations without an error, and the deployment
 uploads the new Worker onto the old schema. On that schema, API tokens and uploads fail with `500`.
 
+### Staged release
+
+You can also upload the new version with 0% of the traffic and switch the traffic later. Run the
+`migrations list` command before the switch. No migration may be pending. If a later migration failed,
+0009 can already be applied. Keep the agents paused until after the switch, then check that the new
+version has 100% of the traffic.
+
 ### After you deploy
 
 1. Run the `deployments status` command again. The new version must have 100% of the traffic.
@@ -585,6 +592,10 @@ selected-inbox token reaches every inbox of its owner.**
 To return to the new Worker, run `vp run deploy`. It does not apply 0009 a second time. Revoked tokens
 stay revoked, so create new ones.
 
+A rollback also brings back the secret values of the old version. Wrangler asks you to confirm if a
+secret has changed since then. If `AUTH_TOKEN_PEPPER` has changed, sessions and API tokens from before
+the change can work again.
+
 Cloudflare can roll back only to the 100 most recent versions, and it can delete versions that are older
 than 30 days.
 
@@ -602,35 +613,54 @@ If only the upload fails, 0009 is applied and the old Worker still serves. Run `
 
 ### Restore the database with Time Travel
 
-Do not use Time Travel for a faulty Worker or a token problem. Roll back the Worker instead. Use Time
-Travel only when stored data is damaged.
+Do not use Time Travel for a faulty Worker or a token problem. Use it only when stored data is damaged.
 
 A restore replaces the whole database with its state at the bookmark. D1 loses all later mail, send
-records, sign-ins, settings, tokens, and token revocations. The raw mail stays in R2, but no command
-loads it back into D1. A bookmark works for 30 days on Workers Paid and for 7 days on Workers Free.
+records, sign-ins, settings, and tokens. The raw mail stays in R2, but no command loads it back into D1.
+A restore also undoes each later revocation, so you change `AUTH_TOKEN_PEPPER` first. This change ends
+every session, sign-in link, and API token, in the current database and in each state that you restore.
 
-1. If the bookmark is from before 0009, roll back the Worker first, with all the steps above. The old
-   Worker works on both schemas. The new Worker does not work on the old schema.
-2. Save the IDs of the revoked tokens:
+A bookmark works for 30 days on Workers Paid and for 7 days on Workers Free.
+
+1. Check that the new Worker is the newest upload and has 100% of the traffic. If not, run `vp run deploy`
+   first. `versions list` shows when each version was created:
 
    ```sh
-   vp exec wrangler d1 execute DB --remote --config wrangler.jsonc --command "SELECT id, name FROM api_tokens WHERE revoked_at IS NOT NULL"
+   vp exec wrangler versions list --config wrangler.jsonc
+   vp exec wrangler deployments status --config wrangler.jsonc
    ```
 
-3. Restore the database:
+2. Enter a new random value of at least 32 bytes for the secret:
+
+   ```sh
+   vp exec wrangler secret put AUTH_TOKEN_PEPPER --config wrangler.jsonc
+   ```
+
+   This command deploys a new version. **From here on, do not roll the Worker back to an earlier version,
+   even if you undo the restore.** A rollback brings back the old secret, and with it the revoked sessions
+   and tokens.
+
+3. Check that the new version has 100% of the traffic. Call `GET /api/v1/mailboxes` with a token that
+   worked before. It must return `401`. Reload the web app. It must ask you to sign in. If one of these
+   checks fails, stop.
+4. Restore the database:
 
    ```sh
    vp exec wrangler d1 time-travel restore DB --bookmark=<bookmark> --config wrangler.jsonc
    ```
 
-4. Save the previous bookmark that Wrangler prints. To undo the restore, restore to that bookmark.
-5. Revoke each saved token again. The restore made it active if it was revoked after the bookmark:
+   Save the previous bookmark that Wrangler prints. To undo the restore, restore to that bookmark.
+
+5. Apply the migrations again immediately:
 
    ```sh
-   vp exec wrangler d1 execute DB --remote --config wrangler.jsonc --command "UPDATE api_tokens SET revoked_at = max(created_at, unixepoch() * 1000) WHERE id = '<token-id>' AND revoked_at IS NULL"
+   vp exec wrangler d1 migrations apply DB --remote --config wrangler.jsonc
    ```
 
-6. To return to the new Worker, run `vp run deploy`. It applies 0009 again before the upload.
+   If the bookmark is from before 0009, API tokens, uploads, and all attachment downloads return `500`
+   until this step is done. Public attachment links are included. Reading and receiving mail still work.
+
+6. Sign in again and create new tokens.
 
 ### Create and use tokens
 
