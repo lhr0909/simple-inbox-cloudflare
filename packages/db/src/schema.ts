@@ -317,6 +317,13 @@ export const threads = sqliteTable(
       desc(table.lastMessageAt),
       desc(table.id),
     ),
+    // The subject comes first: with the mailbox first, listings across mailboxes lose the index above.
+    subjectOrder: index('threads_subject_mailbox_order_idx').on(
+      table.normalizedSubject,
+      table.mailboxId,
+      desc(table.lastMessageAt),
+      table.id,
+    ),
     mailboxUnreadOrder: index('threads_mailbox_unread_order_idx').on(
       table.mailboxId,
       table.unreadCount,

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ace3be66-b1ba-4dfd-9a9b-ecdb228ac1a9",
+  "id": "78fc0070-3517-4741-949f-74b51a3b7f47",
   "prevId": "ba28ae1d-5e27-4f1a-896e-5e751f80aca3",
   "tables": {
     "api_token_mailboxes": {
@@ -2149,6 +2149,11 @@
           "columns": ["mailbox_id", "\"last_message_at\" desc", "\"id\" desc"],
           "isUnique": false
         },
+        "threads_subject_mailbox_order_idx": {
+          "name": "threads_subject_mailbox_order_idx",
+          "columns": ["normalized_subject", "mailbox_id", "\"last_message_at\" desc", "id"],
+          "isUnique": false
+        },
         "threads_mailbox_unread_order_idx": {
           "name": "threads_mailbox_unread_order_idx",
           "columns": [
@@ -2440,6 +2445,13 @@
             "isExpression": true
           },
           "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "threads_subject_mailbox_order_idx": {
+        "columns": {
+          "\"last_message_at\" desc": {
             "isExpression": true
           }
         }

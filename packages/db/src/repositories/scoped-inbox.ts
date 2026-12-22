@@ -1,18 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  lte,
-  ne,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { alias, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 import { clampThreadPageSize, decodeThreadCursor, encodeThreadCursor } from '../cursor'
@@ -940,13 +926,9 @@ export class MailboxScopedRepository {
     }
     if (input.cursor !== undefined) {
       const cursor = decodeThreadCursor(input.cursor)
-      const afterCursor = and(
-        lte(threads.lastMessageAt, cursor.lastMessageAt),
-        or(lt(threads.lastMessageAt, cursor.lastMessageAt), lt(threads.id, cursor.id)),
+      predicates.push(
+        sql`(${threads.lastMessageAt}, ${threads.id}) < (${cursor.lastMessageAt}, ${cursor.id})`,
       )
-      if (afterCursor !== undefined) {
-        predicates.push(afterCursor)
-      }
     }
     return predicates
   }

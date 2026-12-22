@@ -170,6 +170,27 @@ describe.each([
   })
 })
 
+it('lists Other inbound without building summaries that the page does not show', async () => {
+  const hide = (whitelisted: 0 | 1) =>
+    database.binding
+      .prepare("UPDATE mailboxes SET whitelisted = ? WHERE id = 'mailbox_c'")
+      .bind(whitelisted)
+      .run()
+  await hide(0)
+  const rows = await rowsRead(async () => {
+    const page = await new MailboxScopedRepository(metered.binding, { userId: OWNER }).listThreads({
+      folder: 'all',
+      limit: 50,
+      mailboxId: 'other',
+    })
+    expect(page.items.map(({ id }) => id)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `thread-2-${LARGE - 1 - index}`),
+    )
+  })
+  await hide(1)
+  expect(rows).toBeLessThan(LARGE * MAILBOXES.length * 2 + 2_300)
+})
+
 it('pages through a long run of equal dates for the cost of each page', async () => {
   const mailboxId = 'mailbox_d'
   await database.binding
