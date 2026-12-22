@@ -283,10 +283,15 @@ export class AuthRepository {
     const grants = row.allMailboxes
       ? null
       : await this.#binding
-          .prepare(
-            'SELECT mailbox_id AS mailboxId FROM api_token_mailboxes WHERE token_id = ? ORDER BY mailbox_id',
-          )
-          .bind(row.tokenId)
+          .prepare(`
+            SELECT grants.mailbox_id AS mailboxId
+            FROM api_token_mailboxes AS grants
+            INNER JOIN mailbox_members AS members
+              ON members.mailbox_id = grants.mailbox_id AND members.user_id = ?
+            WHERE grants.token_id = ?
+            ORDER BY grants.mailbox_id
+          `)
+          .bind(row.userId, row.tokenId)
           .all<{ mailboxId: string }>()
     return {
       email: row.email,

@@ -222,3 +222,7 @@ function safeOrigin(value: string): string | undefined {
 export function requireAllMailboxAccess(actor: AuthenticatedActor): void {
   if (actor.mailboxIds != null) throw new ApiFault('forbidden')
 }
+
+export function requireRemainingMailbox(actor: AuthenticatedActor): void {
+  if (actor.mailboxIds?.length === 0) throw new ApiFault('forbidden')
+}

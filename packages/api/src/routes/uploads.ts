@@ -7,7 +7,7 @@ import {
 import { UploadedFileRepository } from '@cloudflare-inbox/db'
 import { sanitizeFilename, safeAttachmentContentType } from '@cloudflare-inbox/mail-core'
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { requireActor, requireCookieMutationOrigin } from '../auth'
+import { requireActor, requireCookieMutationOrigin, requireRemainingMailbox } from '../auth'
 import { ApiFault } from '../http'
 import { attachmentBucket, uploadedFileResponse, uploadPartSize } from '../services/uploads'
 import type { ApiDependencies, ApiEnv } from '../types'
@@ -19,6 +19,7 @@ export function registerUploadRoutes(
   app.openapi(createUploadRoute, async (context) => {
     const actor = await requireActor(context.req.raw, context.env, dependencies, 'send')
     requireCookieMutationOrigin(context.req.raw, context.env, actor)
+    requireRemainingMailbox(actor)
     const input = context.req.valid('json')
     const bucket = attachmentBucket(context.env)
     const id = dependencies.generateId(dependencies.now())
@@ -68,6 +69,7 @@ export function registerUploadRoutes(
   app.openapi(uploadPartRoute, async (context) => {
     const actor = await requireActor(context.req.raw, context.env, dependencies, 'send')
     requireCookieMutationOrigin(context.req.raw, context.env, actor)
+    requireRemainingMailbox(actor)
     const { uploadId, partNumber } = context.req.valid('param')
     const file = await new UploadedFileRepository(context.env.DB).owned(
       uploadId,
@@ -100,6 +102,7 @@ export function registerUploadRoutes(
   app.openapi(completeUploadRoute, async (context) => {
     const actor = await requireActor(context.req.raw, context.env, dependencies, 'send')
     requireCookieMutationOrigin(context.req.raw, context.env, actor)
+    requireRemainingMailbox(actor)
     const repository = new UploadedFileRepository(context.env.DB)
     const file = await repository.owned(
       context.req.valid('param').uploadId,

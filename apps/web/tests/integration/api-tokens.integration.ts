@@ -4,13 +4,17 @@ import {
   TEST_MAGIC_TOKEN,
   TEST_SECOND_API_TOKEN,
   migrateAndSeedHarness,
+  removeHarnessMailbox,
   sameOriginHeaders,
   sessionCookie,
   startInboxTestHarness,
+  storeHarnessApiToken,
   type InboxTestHarness,
 } from '@cloudflare-inbox/test-harness'
 import type {
   ApiTokenCreatedResponse,
+  ApiTokenListResponse,
+  ApiTokenSummary,
   ThreadDetailResponse,
   ThreadListResponse,
 } from '@cloudflare-inbox/contracts'
@@ -359,5 +363,100 @@ describe('owner-issued inbox-scoped API tokens', () => {
       (await request(`/threads?mailboxId=${id}`, { headers: headers(selected.token) })).status,
     ).toBe(404)
     expect((await request('/spam-rules', { headers: headers(all.token) })).status).toBe(200)
+  })
+
+  async function listTokens() {
+    const response = await request('/auth/api-tokens', { headers: { cookie } })
+    expect(response.status, await response.clone().text()).toBe(200)
+    return ((await response.json()) as ApiTokenListResponse).tokens
+  }
+  function revoke(id: string) {
+    return request(`/auth/api-tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: sameOriginHeaders(harness.origin, cookie),
+    })
+  }
+
+  it('lists and revokes tokens with older identifiers next to a new one', async () => {
+    const ids = [
+      '3f0e8a52-6c1b-4d7e-9a43-5b2c7d8e9f10',
+      'agent-1',
+      'team/agent 1?scope=all#main%2F100%',
+    ]
+    const stored = new Map<string, string>()
+    for (const id of ids) stored.set(id, await storeHarnessApiToken(harness, { id }))
+    const created = await issue()
+    expect(created.apiToken.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/)
+    stored.set(created.apiToken.id, created.token)
+
+    expect((await listTokens()).map((token) => token.id)).toEqual(
+      expect.arrayContaining([...stored.keys()]),
+    )
+    for (const [id, token] of stored) {
+      expect((await request('/mailboxes', { headers: headers(token) })).status, id).toBe(200)
+      expect((await revoke(id)).status, id).toBe(204)
+      expect((await request('/mailboxes', { headers: headers(token) })).status, id).toBe(401)
+    }
+    expect((await revoke('unknown/agent')).status).toBe(404)
+  })
+
+  it('lists and revokes stored tokens with a long name or a time out of range', async () => {
+    const far = '9999-12-31T23:59:59.999Z'
+    const rows = [
+      { id: 'long-name', name: ` ${'\u{1F4EC}'.repeat(100)} ` },
+      { id: 'expiry-out-of-range', expiresAt: Number.MAX_SAFE_INTEGER },
+      { id: 'created-microseconds', createdAt: Date.now() * 1_000 },
+    ]
+    for (const row of rows) await storeHarnessApiToken(harness, row)
+
+    const listed = new Map<string, ApiTokenSummary>(
+      (await listTokens()).map((token) => [token.id, token]),
+    )
+    expect(listed.get('long-name')?.name).toBe(rows[0]!.name)
+    expect(listed.get('expiry-out-of-range')?.expiresAt).toBe(far)
+    expect(listed.get('created-microseconds')?.createdAt).toBe(far)
+
+    for (const { id } of rows) expect((await revoke(id)).status, id).toBe(204)
+    const revoked = new Map<string, string | null>(
+      (await listTokens()).map((token) => [token.id, token.revokedAt]),
+    )
+    for (const { id } of rows) expect(revoked.get(id), id).toEqual(expect.any(String))
+  })
+
+  it.each([
+    ['deleted', 'mailbox'],
+    ['left by its owner', 'memberships'],
+  ] as const)('refuses uploads after the only selected inbox is %s', async (reason, removed) => {
+    const address = `${reason.replaceAll(' ', '-')}@example.test`
+    const added = await ownerPost('/mailboxes', { address, forwardTo: null })
+    const mailboxId = ((await added.json()) as { id: string }).id
+    const { token } = await issue({ mailboxIds: [mailboxId] })
+    const file = { filename: 'note.txt', mediaType: 'text/plain', size: 4 }
+    const begun = await post(token, '/uploads', file)
+    expect(begun.status).toBe(201)
+    const { id } = (await begun.json()) as { id: string }
+    const putPart = (requestHeaders: Record<string, string>) =>
+      request(`/uploads/${id}/parts/1`, { method: 'PUT', headers: requestHeaders, body: 'test' })
+    const part = await putPart(headers(token))
+    expect(part.status).toBe(200)
+    const completion = { parts: [{ partNumber: 1, etag: part.headers.get('etag')! }] }
+
+    await removeHarnessMailbox(harness, mailboxId, removed)
+
+    for (const [label, response] of [
+      ['create', await post(token, '/uploads', file)],
+      ['part', await putPart(headers(token))],
+      ['complete', await post(token, `/uploads/${id}/complete`, completion)],
+    ] as const) {
+      expect(response.status, label).toBe(403)
+      expect(await response.json(), label).toMatchObject({ error: { code: 'forbidden' } })
+    }
+    const mailboxes = await request('/mailboxes', { headers: headers(token) })
+    expect(mailboxes.status).toBe(200)
+    expect(await mailboxes.json()).toEqual({ mailboxes: [] })
+
+    expect((await ownerPost(`/uploads/${id}/complete`, completion)).status).toBe(204)
+    const all = await issue({ mailboxIds: null })
+    expect((await post(all.token, '/uploads', file)).status).toBe(201)
   })
 })

@@ -33,7 +33,10 @@ export type MagicLinkId = z.infer<typeof MagicLinkIdSchema>
 export const SessionIdSchema = uuidV7('01996f7a-7bcd-7abc-8def-7123456789ab').brand<'SessionId'>()
 export type SessionId = z.infer<typeof SessionIdSchema>
 
-export const ApiTokenIdSchema = uuidV7('01996f7a-7bcd-7abc-8def-8123456789ab').brand<'ApiTokenId'>()
+export const ApiTokenIdSchema = z
+  .string()
+  .openapi({ example: '01996f7a-7bcd-7abc-8def-8123456789ab' })
+  .brand<'ApiTokenId'>()
 export type ApiTokenId = z.infer<typeof ApiTokenIdSchema>
 
 export const OutboundSendIdSchema = uuidV7(

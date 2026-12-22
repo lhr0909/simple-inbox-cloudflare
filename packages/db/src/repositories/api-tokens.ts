@@ -11,6 +11,8 @@ export interface ApiTokenRecord {
   lastUsedAt: number | null
 }
 
+const LATEST_LISTED_TIME = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+
 /** Owner-bound token administration; plaintext credentials never enter this repository. */
 export class ApiTokenRepository {
   private readonly db: D1Database
@@ -22,8 +24,11 @@ export class ApiTokenRepository {
 
   async list(): Promise<ApiTokenRecord[]> {
     const rows = await this.db
-      .prepare(`SELECT id, name, scopes, all_mailboxes AS allMailboxes,
-      created_at AS createdAt, expires_at AS expiresAt, revoked_at AS revokedAt, last_used_at AS lastUsedAt
+      .prepare(`SELECT id, name, CAST(scopes AS INTEGER) AS scopes, all_mailboxes AS allMailboxes,
+      min(created_at, ${LATEST_LISTED_TIME}) AS createdAt,
+      min(expires_at, ${LATEST_LISTED_TIME}) AS expiresAt,
+      min(revoked_at, ${LATEST_LISTED_TIME}) AS revokedAt,
+      min(last_used_at, ${LATEST_LISTED_TIME}) AS lastUsedAt
       FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id DESC`)
       .bind(this.userId)
       .all<
@@ -85,7 +90,7 @@ export class ApiTokenRepository {
 
   async revoke(id: string, now: number): Promise<boolean> {
     const result = await this.db
-      .prepare(`UPDATE api_tokens SET revoked_at = coalesce(revoked_at, ?)
+      .prepare(`UPDATE api_tokens SET revoked_at = coalesce(revoked_at, max(created_at, ?))
       WHERE id = ? AND user_id = ?`)
       .bind(now, id, this.userId)
       .run()
