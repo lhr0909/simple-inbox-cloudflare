@@ -6,14 +6,20 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 
 const migrationsUrl = new URL('../../migrations/', import.meta.url)
 
+export const MIGRATIONS: readonly string[] = readdirSync(migrationsUrl)
+  .filter((file) => file.endsWith('.sql'))
+  .sort()
+
 export class TestD1Database {
   readonly sqlite = new DatabaseSync(':memory:')
 
-  constructor() {
+  constructor(migrations = MIGRATIONS) {
     this.sqlite.exec('PRAGMA foreign_keys = ON')
-    for (const migration of readdirSync(migrationsUrl)
-      .filter((file) => file.endsWith('.sql'))
-      .sort()) {
+    this.migrate(migrations)
+  }
+
+  migrate(migrations: readonly string[]): void {
+    for (const migration of migrations) {
       this.sqlite.exec(readFileSync(new URL(migration, migrationsUrl), 'utf8'))
     }
   }
