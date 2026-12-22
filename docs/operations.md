@@ -461,15 +461,29 @@ the same figures under **D1 → simple-inbox-cf-db → Metrics**.
 3. Compare that figure with the budgets in `packages/db/test/rows-read.test.ts` and
    `packages/mail/test/rows-read.test.ts`.
 
-These statements still read more as mail accumulates:
+These statements still read more as mail accumulates. The figures come from local D1.
 
-- The mailbox list with folder counts reads every message in the caller's mailboxes, about two rows
-  for each message.
-- Other inbound, the unread filter, Archive, Starred, Spam, and Trash read every conversation until
-  they fill a page.
-- Search reads every match in all mailboxes.
-- An email that refers to no stored message reads its mailbox's conversations of the last 14 days.
-- The first answer to a conversation that you started reads the whole search table once.
+Automatic calls:
+
+- **First page of a mailbox poll.** An ordinary page of 50 reads about 2,150 rows. Each conversation
+  that has only Spam or Trash and is newer than the last one shown adds about 5 rows. Each message in a
+  conversation on the page adds about 10. With 1,180 newer spam conversations, a page read 8,064 rows,
+  and one 240-message conversation raised that to 10,434.
+- **Second page of a mailbox poll.** A client that follows the cursor on every poll pays for a second
+  page, about 2,150 rows.
+- **Mailbox list with folder counts.** It reads about two rows for each message in the caller's
+  mailboxes: 7,820 rows for 3,900 messages, and 60,018 for 30,000.
+- **First answer to a conversation that you started.** It reads the search table once, one row for each
+  message in all mailboxes: 4,606 rows in a store of about 4,600 messages, and 120,015 for 120,000.
+- **Forwarding.** It reads about two rows for each message in the current conversation: 30 rows for 15
+  messages, and 480 for 240.
+- **Spam check.** It reads all of the owner's blacklist rules for each email.
+
+Calls that a person starts:
+
+- Other inbound, the unread filter, Archive, Starred, Spam, and Trash read conversations until they
+  fill a page.
+- Search reads the matches of all mailboxes, also when you search a small or empty mailbox.
 
 Everything else that runs for each email or each API request should stay flat. If it grows, check that
 all migrations are applied.
@@ -548,10 +562,10 @@ capabilities independent of API-token grants and revocation.
 
 ## Row-read indexes upgrade
 
-Migration `0010_row_read_indexes.sql` adds three indexes and changes no data. It follows 0009, and it
+Migration `0010_row_read_indexes.sql` adds four indexes and changes no data. It follows 0009, and it
 reads each conversation and message a few times while it builds the indexes. The Worker returns the
 same results with or without the indexes, so the previous Worker can run after the migration.
 
 To remove the indexes, deploy the previous Worker first, then drop `threads_mailbox_order_idx`,
-`messages_provider_message_idx`, and `messages_outbound_raw_idx`. No mail is lost. Wrangler still records 0010 as applied, so create
+`threads_subject_mailbox_order_idx`, `messages_provider_message_idx`, and `messages_outbound_raw_idx`. No mail is lost. Wrangler still records 0010 as applied, so create
 the indexes again by hand before you return to this version.
