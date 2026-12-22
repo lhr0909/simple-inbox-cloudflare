@@ -165,12 +165,20 @@ export class MailProjectionRepository {
     const searchIndex = statements.length - 1
     const message = input.projection.message
     statements.push(
+      // Setting workflow_state, even to its current value, fires threads_search_workflow_update,
+      // which reads the whole message_search table.
+      this.#binding
+        .prepare(`
+          UPDATE threads
+          SET workflow_state = 'needs_reply'
+          WHERE id = ? AND mailbox_id = ? AND workflow_state <> 'needs_reply'
+        `)
+        .bind(message.threadId, message.mailboxId),
       this.#binding
         .prepare(`
           UPDATE threads
           SET
             archived_at = CASE WHEN ? = 1 THEN archived_at ELSE NULL END,
-            workflow_state = 'needs_reply',
             updated_at = max(updated_at, ?)
           WHERE id = ? AND mailbox_id = ?
         `)

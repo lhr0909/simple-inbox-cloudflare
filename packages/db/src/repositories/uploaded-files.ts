@@ -75,8 +75,9 @@ export class UploadedFileRepository {
   async shared(token: string): Promise<UploadedFile | null> {
     return this.db
       .prepare(`SELECT ${COLUMNS} FROM uploaded_files WHERE download_token = ?
-      AND etag IS NOT NULL AND outbound_send_id IN (
-        SELECT id FROM outbound_sends WHERE state IN ('sending', 'sent', 'unknown')
+      AND etag IS NOT NULL AND EXISTS (
+        SELECT 1 FROM outbound_sends WHERE outbound_sends.id = uploaded_files.outbound_send_id
+        AND state IN ('sending', 'sent', 'unknown')
       )`)
       .bind(token)
       .first<UploadedFile>()
@@ -89,9 +90,9 @@ export class UploadedFileRepository {
   ): Promise<UploadedFile | null> {
     return this.db
       .prepare(`SELECT ${COLUMNS} FROM uploaded_files WHERE id = ? AND owner_user_id = ?
-      AND outbound_send_id IN (SELECT outbound_sends.id FROM outbound_sends
+      AND EXISTS (SELECT 1 FROM outbound_sends
         INNER JOIN mailbox_members ON mailbox_members.mailbox_id = outbound_sends.mailbox_id
-        WHERE message_id = ? AND mailbox_members.user_id = uploaded_files.owner_user_id)`)
+        WHERE outbound_sends.id = uploaded_files.outbound_send_id AND message_id = ? AND mailbox_members.user_id = uploaded_files.owner_user_id)`)
       .bind(id, ownerUserId, messageId)
       .first<UploadedFile>()
   }
