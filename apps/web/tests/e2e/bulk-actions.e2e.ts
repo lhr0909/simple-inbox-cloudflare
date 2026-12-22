@@ -260,6 +260,34 @@ test('Shift-click selects a range and Escape clears the selection outside text f
   for (const subject of ['Range E', 'Range D']) await expect(box(subject)).not.toBeChecked()
 })
 
+test('Shift-click selects a range without highlighting the rows in between', async ({
+  page,
+  bulkHarness,
+}) => {
+  const subjects = ['Plain 5', 'Plain 4', 'Plain 3', 'Plain 2', 'Plain 1']
+  await seed(bulkHarness, subjects)
+  await page.goto(`/auth/verify?token=${encodeURIComponent(TEST_MAGIC_TOKEN)}`)
+  const { row, toolbar } = bulkUi(page)
+  await expect(row('Plain 1')).toBeVisible()
+  const box = (subject: string) =>
+    page.getByRole('checkbox', { name: `Select conversation: ${subject}` })
+  const highlighted = () => page.evaluate(() => window.getSelection()?.toString())
+
+  await box('Plain 1').click()
+  await box('Plain 5').click({ modifiers: ['Shift'] })
+  await expect(toolbar).toContainText('5 selected')
+  for (const subject of subjects) await expect(box(subject)).toBeChecked()
+  expect(await highlighted()).toBe('')
+
+  await page.getByRole('searchbox', { name: 'Search conversations' }).click()
+  await box('Plain 3').click({ modifiers: ['Shift'] })
+  await expect(toolbar).toContainText('2 selected')
+  expect(await highlighted()).toBe('')
+  await expect(box('Plain 3')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(toolbar).toHaveCount(0)
+})
+
 test('the Undo offer expires after eight seconds', async ({ page, bulkHarness }) => {
   await seed(bulkHarness, ['Expiry 1', 'Expiry 2'])
   await page.clock.install()
