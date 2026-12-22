@@ -1,3 +1,4 @@
+import { createInboxDatabase, mailboxes, messages } from '@cloudflare-inbox/db'
 import { seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
 import {
   meterRowsRead,
@@ -5,6 +6,7 @@ import {
   seedSyntheticConversations,
   type MeteredD1,
 } from '@cloudflare-inbox/db/testing-d1'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { D1MailStore } from '../src/services/mail-store'
@@ -78,25 +80,30 @@ describe.each([
   })
 
   it('forwards without reading other conversations or mailboxes', async () => {
-    await database.binding
-      .prepare(`WITH RECURSIVE discovered(n) AS (
-          SELECT 1 UNION ALL SELECT n + 1 FROM discovered WHERE n < ?)
-        INSERT INTO mailboxes (id, address, created_at, updated_at)
-        SELECT 'discovered-' || n, 'discovered-' || n || '@example.test', 1, 1 FROM discovered
-        WHERE true ON CONFLICT DO NOTHING`)
-      .bind(size.conversations)
-      .run()
-    await database.binding
-      .prepare(`UPDATE messages SET forward_state = 'pending', retryability = 'retryable',
-          forward_attempted_at = NULL, provider_error_code = NULL WHERE id = 'message-0-9-2'`)
-      .run()
+    const db = createInboxDatabase(database.binding)
+    for (let number = size.offset; number < size.conversations; number += 10) {
+      await db.insert(mailboxes).values(
+        Array.from({ length: 10 }, (_, index) => ({
+          address: `discovered-${number + index}@example.test`,
+          createdAt: NOW,
+          id: `discovered-${number + index}`,
+          updatedAt: NOW,
+        })),
+      )
+    }
+    await db
+      .update(messages)
+      .set({
+        forwardAttemptedAt: null,
+        forwardState: 'pending',
+        providerErrorCode: null,
+        retryability: 'retryable',
+      })
+      .where(eq(messages.id, 'message-0-9-2'))
     const store = new D1MailStore(metered.binding)
     const claim = () => store.claimPendingForward({ messageId: 'message-0-9-2', now: NOW + 1e9 })
     const forwardTo = (address: string | null) =>
-      database.binding
-        .prepare('UPDATE mailboxes SET forward_to = ? WHERE id = ?')
-        .bind(address, SUPPORT)
-        .run()
+      db.update(mailboxes).set({ forwardTo: address }).where(eq(mailboxes.id, SUPPORT))
 
     metered.takeRowsRead()
     expect(await store.findLatestOwnerForward(SUPPORT, 'thread-0-9')).toBe(
