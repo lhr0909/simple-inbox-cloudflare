@@ -108,10 +108,8 @@ async function decide(
   const durationMs = Math.max(0, input.dependencies.now() - startedAt)
 
   const latestThreadId = threadId ?? (await input.findThread())
-  if (latestThreadId !== threadId) {
-    const started = await decideByConversation(input, latestThreadId, versionId)
-    if (started !== undefined) return { result: started, threadId: latestThreadId }
-  }
+  const latest = await decideByConversation(input, latestThreadId, versionId)
+  if (latest !== undefined) return { result: latest, threadId: latestThreadId }
   return {
     result:
       outcome.kind === 'failed'

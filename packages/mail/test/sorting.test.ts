@@ -620,6 +620,34 @@ describe('what changes while Gemini is asked', () => {
     })
   })
 
+  it.each([
+    ['spam', SPAM],
+    ['low_priority', LOW],
+  ])(
+    'shows and forwards an email that Gemini calls %s when the owner replies during the call',
+    async (_label, probabilities) => {
+      const inbox = await installation({ fetch: answer(UNSURE) })
+      const first = await inbox.deliver({ id: 'first' })
+      if (first.kind !== 'captured') throw new Error('Not captured.')
+      inbox.fetch.mockImplementationOnce(async () => {
+        await inbox.ownerWrites(first.threadId)
+        return answer(probabilities)()
+      })
+      await inbox.deliver({ id: 'second', inReplyTo: 'first' })
+      expect(await inbox.stored('second')).toMatchObject({
+        label: { decidedBy: 'conversation', tier: 'show' },
+        message: {
+          forwardState: 'forwarded',
+          inbox: true,
+          lowPriorityAt: null,
+          spamAt: null,
+          threadId: first.threadId,
+        },
+      })
+      expect(inbox.forwarded()).toEqual(['first', 'second'])
+    },
+  )
+
   it.each(['watch', 'on'] as const)(
     'labels mail Spam when a blocking rule arrives before the forward (%s)',
     async (mode) => {

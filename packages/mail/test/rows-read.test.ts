@@ -177,7 +177,7 @@ describe.each([
       const raw = [
         'From: customer-7@example.test',
         `To: ${SUPPORT}@example.test`,
-        'Subject: Re: Subject 7',
+        `Subject: Re: ${id} ${size.conversations}`,
         `Message-ID: <${id}-${size.conversations}@example.test>`,
         `In-Reply-To: <${inReplyTo}@example.test>`,
         '',
@@ -208,8 +208,10 @@ describe.each([
     const without = await arrive('off', 'off', 'message-0-7-0')
     expect(await arrive('on', 'conversation', 'message-0-7-0')).toBeLessThan(without + 20)
     expect(await arrive('on', 'gemini', 'unknown')).toBeLessThan(without + 20)
+    const answered = `gemini-${size.conversations}`
+    expect(await arrive('on', 'gemini-again', answered)).toBeLessThan(without + 20)
     expect(without).toBeLessThan(60)
-  })
+  }, 30_000)
 
   it('recognizes a reply it already relayed without reading the mailbox', async () => {
     const store = new D1MailStore(metered.binding)
