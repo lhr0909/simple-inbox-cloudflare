@@ -2,18 +2,24 @@ import {
   MailboxSettingsSchema,
   MailboxSummarySchema,
   MessageSchema,
+  SortingDocumentSchema,
+  SortingQueueItemSchema,
   ThreadDetailResponseSchema,
   ThreadSummarySchema,
   type MailboxSettings,
   type MailboxSummary,
   type Message,
+  type SortingQueueItem,
+  type SortingResponse,
   type ThreadDetailResponse,
   type ThreadFolder,
   type ThreadSummary,
 } from '@cloudflare-inbox/contracts'
 import type {
+  LiveSorting,
   MailboxSettings as DatabaseMailboxSettings,
   MailboxSummary as DatabaseMailboxSummary,
+  SortingQueueItem as DatabaseSortingQueueItem,
   ThreadDetailProjection,
   ThreadFolder as DatabaseThreadFolder,
   ThreadSummary as DatabaseThreadSummary,
@@ -29,6 +35,7 @@ export function projectMailboxSummary(mailbox: DatabaseMailboxSummary): MailboxS
       archive: mailbox.archiveCount,
       inbox: mailbox.inboxCount,
       starred: mailbox.starredCount,
+      low_priority: mailbox.lowPriorityCount,
       spam: mailbox.spamCount,
       trash: mailbox.trashCount,
       sent: mailbox.sentCount,
@@ -79,6 +86,7 @@ export function projectThreadSummary(thread: DatabaseThreadSummary): ThreadSumma
     hasInbox: thread.hasInbox,
     hasSent: thread.hasSent,
     hasStarred: thread.hasStarred,
+    hasLowPriority: thread.hasLowPriority,
     hasSpam: thread.hasSpam,
     hasTrash: thread.hasTrash,
     hasNormal: thread.hasNormal,
@@ -114,6 +122,8 @@ export function projectMessage(message: ThreadDetailProjection['messages'][numbe
     trashedAt: message.trashedAt === null ? null : isoDate(message.trashedAt),
     spamAt: message.spamAt === null ? null : isoDate(message.spamAt),
     spamReason: message.spamReason,
+    lowPriorityAt: message.lowPriorityAt === null ? null : isoDate(message.lowPriorityAt),
+    label: message.label,
     readAt: message.readAt === null ? null : isoDate(message.readAt),
     receivedAt: message.receivedAt === null ? null : isoDate(message.receivedAt),
     recipients: message.recipients,
@@ -124,6 +134,25 @@ export function projectMessage(message: ThreadDetailProjection['messages'][numbe
     textBody: message.textBody ?? '',
     threadId: message.threadId,
   })
+}
+
+export function projectSorting(live: LiveSorting): SortingResponse {
+  return {
+    mode: live.mode,
+    version:
+      live.version === null
+        ? null
+        : {
+            createdAt: isoDate(live.version.createdAt),
+            document: SortingDocumentSchema.parse(JSON.parse(live.version.document)),
+            id: live.version.id,
+            note: live.version.note,
+          },
+  }
+}
+
+export function projectSortingQueueItem(item: DatabaseSortingQueueItem): SortingQueueItem {
+  return SortingQueueItemSchema.parse({ ...item, receivedAt: isoDate(item.receivedAt) })
 }
 
 export function databaseFolder(folder: ThreadFolder): DatabaseThreadFolder {

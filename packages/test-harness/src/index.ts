@@ -8,7 +8,13 @@ import {
   MailboxScopedRepository,
   UploadedFileRepository,
 } from '@cloudflare-inbox/db'
-import { removeSyntheticMailbox, seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
+import type { SortingDocument, SortingMode } from '@cloudflare-inbox/contracts/sorting'
+import {
+  labelSyntheticMessage,
+  removeSyntheticMailbox,
+  seedSyntheticInbox,
+  useSyntheticSorting,
+} from '@cloudflare-inbox/db/testing'
 import {
   createTestHarness,
   type TestHarness,
@@ -240,4 +246,20 @@ export async function removeHarnessMailbox(
 export async function readHarnessUpload(harness: InboxTestHarness, id: string) {
   const { DB } = await harness.worker.getEnv()
   return new UploadedFileRepository(DB).owned(id, TEST_IDS.user)
+}
+
+export async function setHarnessSorting(
+  harness: InboxTestHarness,
+  input: { document: SortingDocument; mode: SortingMode },
+): Promise<number> {
+  const { DB } = await harness.worker.getEnv()
+  return useSyntheticSorting(DB, { ...input, now: Date.now() })
+}
+
+export async function labelHarnessMessage(
+  harness: InboxTestHarness,
+  input: Parameters<typeof labelSyntheticMessage>[1],
+): Promise<void> {
+  const { DB } = await harness.worker.getEnv()
+  await labelSyntheticMessage(DB, input)
 }

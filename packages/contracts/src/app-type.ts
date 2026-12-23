@@ -18,6 +18,7 @@ import type { MailboxListResponse, MailboxSettings, PatchMailboxRequest } from '
 import type { ThreadListQuery } from './queries'
 import type { NewMessageForm, ReplyMessageForm, SendResponse } from './send'
 import type { CompleteSetupRequest, SetupStatusResponse } from './setup'
+import type { SortingQueueQuery, SortingQueueResponse, SortingResponse } from './sorting'
 import type { CreateSpamRule, SpamRulesResponse } from './spam'
 import type { PatchMessageState, ThreadDetailResponse, ThreadListResponse } from './threads'
 
@@ -146,6 +147,15 @@ export type PublicApiSchema = {
     $delete: WithStandardErrors<
       { param: { ruleId: string } },
       EmptyEndpoint<{ param: { ruleId: string } }, 204>
+    >
+  }
+  '/v1/sorting': {
+    $get: WithStandardErrors<{}, JsonEndpoint<{}, SortingResponse, 200>>
+  }
+  '/v1/sorting/queue': {
+    $get: WithStandardErrors<
+      { query: SortingQueueQuery },
+      JsonEndpoint<{ query: SortingQueueQuery }, SortingQueueResponse, 200>
     >
   }
   '/v1/threads/:threadId/state': {

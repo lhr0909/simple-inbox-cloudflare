@@ -47,6 +47,11 @@ import {
 } from './threads'
 import { CreateSpamRuleSchema, SpamRulesResponseSchema } from './spam'
 import { ThreadListQuerySchema } from './queries'
+import {
+  SortingQueueQuerySchema,
+  SortingQueueResponseSchema,
+  SortingResponseSchema,
+} from './sorting'
 
 const json = (schema: z.ZodType) => ({
   content: { 'application/json': { schema } },
@@ -587,6 +592,33 @@ export const deleteSpamRuleRoute = createRoute({
   },
 })
 
+export const getSortingRoute = createRoute({
+  method: 'get',
+  path: '/v1/sorting',
+  operationId: 'getSorting',
+  tags: ['Sorting'],
+  responses: {
+    200: json(SortingResponseSchema),
+    401: standardErrors[401],
+    403: standardErrors[403],
+    500: standardErrors[500],
+  },
+})
+export const listSortingQueueRoute = createRoute({
+  method: 'get',
+  path: '/v1/sorting/queue',
+  operationId: 'listSortingQueue',
+  tags: ['Sorting'],
+  request: { query: SortingQueueQuerySchema },
+  responses: {
+    200: json(SortingQueueResponseSchema),
+    400: standardErrors[400],
+    401: standardErrors[401],
+    403: standardErrors[403],
+    500: standardErrors[500],
+  },
+})
+
 const UploadPathSchema = z.object({ uploadId: AttachmentIdSchema })
 const UploadPartPathSchema = UploadPathSchema.extend({
   partNumber: z.coerce.number().int().min(1).max(10_000),
@@ -688,6 +720,8 @@ export const PUBLIC_API_ROUTES = [
   listSpamRulesRoute,
   createSpamRuleRoute,
   deleteSpamRuleRoute,
+  getSortingRoute,
+  listSortingQueueRoute,
   getSetupStatusRoute,
   completeSetupRoute,
   requestMagicLinkRoute,

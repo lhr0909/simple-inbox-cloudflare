@@ -662,6 +662,9 @@ importers:
 
   packages/test-harness:
     devDependencies:
+      '@cloudflare-inbox/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@cloudflare-inbox/db':
         specifier: workspace:*
         version: link:../db

@@ -20,7 +20,12 @@ import { AuthRepository, SpamRuleRepository } from '@cloudflare-inbox/db'
 import { normalizeEmailAddress } from '@cloudflare-inbox/mail-core'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 
-import { requireAllMailboxAccess, requireActor, requireCookieMutationOrigin } from '../auth'
+import {
+  requireAllMailboxAccess,
+  requireActor,
+  requireCookieMutationOrigin,
+  moveAuthor,
+} from '../auth'
 import { ApiFault, isoDate } from '../http'
 import {
   databaseFolder,
@@ -198,6 +203,7 @@ export function registerInboxRoutes(app: OpenAPIHono<ApiEnv>, dependencies: ApiD
         context.req.valid('param').threadId,
         context.req.valid('json'),
         dependencies.now(),
+        moveAuthor(actor),
       ))
     )
       throw new ApiFault('thread_not_found')
@@ -221,7 +227,14 @@ export function registerInboxRoutes(app: OpenAPIHono<ApiEnv>, dependencies: ApiD
     requireCookieMutationOrigin(context.req.raw, context.env, actor)
     const now = dependencies.now()
     const repository = dependencies.inboxRepository(context.env, actor.userId, actor.mailboxIds)
-    if (!(await repository.setThreadArchived(context.req.valid('param').threadId, now, now))) {
+    if (
+      !(await repository.setThreadArchived(
+        context.req.valid('param').threadId,
+        now,
+        now,
+        moveAuthor(actor),
+      ))
+    ) {
       throw new ApiFault('thread_not_found')
     }
     return context.body(null, 204)
@@ -236,6 +249,7 @@ export function registerInboxRoutes(app: OpenAPIHono<ApiEnv>, dependencies: ApiD
         context.req.valid('param').threadId,
         null,
         dependencies.now(),
+        moveAuthor(actor),
       ))
     ) {
       throw new ApiFault('thread_not_found')

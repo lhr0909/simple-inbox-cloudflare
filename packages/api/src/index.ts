@@ -12,6 +12,7 @@ import { registerAuthRoutes } from './routes/auth'
 import { registerInboxRoutes } from './routes/inbox'
 import { registerMessageRoutes } from './routes/messages'
 import { registerSetupRoutes } from './routes/setup'
+import { registerSortingRoutes } from './routes/sorting'
 import { registerSystemRoutes } from './routes/system'
 import { resolveDependencies, type ApiDependencies, type ApiEnv } from './types'
 
@@ -85,6 +86,7 @@ export function createApiApp(overrides: Partial<ApiDependencies> = {}) {
   registerAuthRoutes(app, dependencies)
   registerApiTokenRoutes(app, dependencies)
   registerInboxRoutes(app, dependencies)
+  registerSortingRoutes(app, dependencies)
   registerMessageRoutes(app, dependencies)
   registerUploadRoutes(app, dependencies)
   registerSystemRoutes(app)
@@ -168,7 +170,7 @@ function hasContentType(header: string | undefined, expected: string): boolean {
 }
 
 function isPrivatePath(path: string): boolean {
-  return /^\/v1\/(?:setup|auth|mailboxes|messages|spam-rules|threads|uploads|downloads)(?:\/|$)/u.test(
+  return /^\/v1\/(?:setup|auth|mailboxes|messages|sorting|spam-rules|threads|uploads|downloads)(?:\/|$)/u.test(
     path,
   )
 }

@@ -35,6 +35,7 @@ export const ThreadSummarySchema = z
     hasInbox: z.boolean(),
     hasSent: z.boolean(),
     hasStarred: z.boolean(),
+    hasLowPriority: z.boolean(),
     hasSpam: z.boolean(),
     hasTrash: z.boolean(),
     hasNormal: z.boolean(),

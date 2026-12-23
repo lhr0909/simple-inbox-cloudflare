@@ -3,7 +3,7 @@ import {
   type ApiTokenScope,
   type Principal,
 } from '@cloudflare-inbox/contracts'
-import { decodeApiTokenScopes } from '@cloudflare-inbox/db'
+import { decodeApiTokenScopes, type MoveAuthor } from '@cloudflare-inbox/db'
 import type { Context } from 'hono'
 import { setCookie } from 'hono/cookie'
 
@@ -221,6 +221,10 @@ function safeOrigin(value: string): string | undefined {
 /** Shared blacklist rules and mailbox creation cannot be limited to selected inboxes. */
 export function requireAllMailboxAccess(actor: AuthenticatedActor): void {
   if (actor.mailboxIds != null) throw new ApiFault('forbidden')
+}
+
+export function moveAuthor(actor: AuthenticatedActor): MoveAuthor {
+  return actor.authKind === 'session' ? 'owner' : 'agent'
 }
 
 export function requireRemainingMailbox(actor: AuthenticatedActor): void {

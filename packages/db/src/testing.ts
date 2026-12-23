@@ -1,7 +1,17 @@
+import type { SortingDocument, SortingMode } from '@cloudflare-inbox/contracts/sorting'
 import { eq } from 'drizzle-orm'
 
 import { createInboxDatabase } from './database'
-import { apiTokens, mailboxMembers, mailboxes, magicLinks, users } from './schema'
+import {
+  apiTokens,
+  mailboxMembers,
+  mailboxes,
+  magicLinks,
+  messageLabels,
+  sortingSettings,
+  sortingVersions,
+  users,
+} from './schema'
 
 export interface SyntheticSeedUser {
   email: string
@@ -142,6 +152,46 @@ export async function removeSyntheticMailbox(
   await (removed === 'mailbox'
     ? db.delete(mailboxes).where(eq(mailboxes.id, mailboxId))
     : db.delete(mailboxMembers).where(eq(mailboxMembers.mailboxId, mailboxId)))
+}
+
+export async function useSyntheticSorting(
+  binding: D1Database,
+  input: { document: SortingDocument; mode: SortingMode; now: number },
+): Promise<number> {
+  const db = createInboxDatabase(binding)
+  const [version] = await db
+    .insert(sortingVersions)
+    .values({ createdAt: input.now, document: JSON.stringify(input.document), note: 'synthetic' })
+    .returning({ id: sortingVersions.id })
+  if (version === undefined) throw new Error('The synthetic sorting version was not stored.')
+  const settings = { mode: input.mode, updatedAt: input.now, versionId: version.id }
+  await db
+    .insert(sortingSettings)
+    .values({ id: 1, ...settings })
+    .onConflictDoUpdate({ set: settings, target: sortingSettings.id })
+  return version.id
+}
+
+export async function labelSyntheticMessage(
+  binding: D1Database,
+  input: { messageId: string; receivedAt: number; tier: 'check' | 'hide'; versionId: number },
+): Promise<void> {
+  const label = {
+    createdAt: input.receivedAt,
+    decidedBy: 'gemini' as const,
+    failure: null,
+    label: 'spam' as const,
+    lowPriorityProbability: 0.2,
+    spamProbability: input.tier === 'hide' ? 0.7 : 0.4,
+    supportProbability: input.tier === 'hide' ? 0.1 : 0.4,
+    tier: input.tier,
+    versionId: input.versionId,
+    worthReadingProbability: 0,
+  }
+  await createInboxDatabase(binding)
+    .insert(messageLabels)
+    .values({ messageId: input.messageId, ...label })
+    .onConflictDoUpdate({ set: label, target: messageLabels.messageId })
 }
 
 function validateSeed(input: SyntheticInboxSeed): void {

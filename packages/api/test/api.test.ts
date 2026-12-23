@@ -479,6 +479,7 @@ describe('API module', () => {
             archive: 0,
             inbox: 1,
             starred: 0,
+            low_priority: 2,
             spam: 0,
             trash: 0,
             sent: 0,
@@ -534,6 +535,68 @@ describe('API module', () => {
       )
       expect(mutation.status).toBe(204)
     }
+    expect(vi.mocked(fixture.inbox.setThreadArchived).mock.calls).toEqual([
+      [THREAD_ID, NOW, NOW, 'owner'],
+      [THREAD_ID, null, NOW, 'owner'],
+    ])
+  })
+
+  it('counts a move as the owner only when it comes from the signed-in web app', async () => {
+    const fixture = createFixture()
+    const patch = (headers: Record<string, string>) =>
+      fixture.app.request(
+        `/v1/threads/${THREAD_ID}/state`,
+        {
+          body: JSON.stringify({ location: 'spam' }),
+          headers: { 'content-type': 'application/json', ...headers },
+          method: 'PATCH',
+        },
+        fixture.env,
+      )
+    const session = {
+      cookie: `__Host-simple-inbox-session=${SESSION_TOKEN}`,
+      origin: 'https://inbox.example.test',
+    }
+    const token = { authorization: `Bearer ${API_TOKEN}` }
+    expect((await patch(session)).status).toBe(204)
+    expect((await patch(token)).status).toBe(204)
+    for (const method of ['POST', 'DELETE']) {
+      await fixture.app.request(
+        `/v1/threads/${THREAD_ID}/archive`,
+        { headers: token, method },
+        fixture.env,
+      )
+    }
+    expect(
+      vi.mocked(fixture.inbox.patchMessageState).mock.calls.map((call) => call.at(-1)),
+    ).toEqual(['owner', 'agent'])
+    expect(
+      vi.mocked(fixture.inbox.setThreadArchived).mock.calls.map((call) => call.at(-1)),
+    ).toEqual(['agent', 'agent'])
+  })
+
+  it('shows the label of a message', async () => {
+    const label = {
+      decidedBy: 'gemini',
+      probabilities: { support: 0.1, worth_reading: 0, low_priority: 0.7, spam: 0.2 },
+      value: 'low_priority',
+      versionId: 3,
+    }
+    const fixture = createFixture()
+    const detail = await fixture.inbox.getThreadDetail(THREAD_ID)
+    vi.mocked(fixture.inbox.getThreadDetail).mockResolvedValue({
+      thread: { ...detail!.thread, hasLowPriority: true },
+      messages: [{ ...detail!.messages[0]!, label, lowPriorityAt: NOW } as never],
+    })
+    const response = await fixture.app.request(
+      `/v1/threads/${THREAD_ID}`,
+      { headers: { authorization: `Bearer ${API_TOKEN}` } },
+      fixture.env,
+    )
+    expect(await response.json()).toMatchObject({
+      messages: [{ label, lowPriorityAt: new Date(NOW).toISOString() }],
+      thread: { hasLowPriority: true },
+    })
   })
 
   it('returns indistinguishable membership-scoped 404s without touching R2', async () => {
@@ -868,6 +931,7 @@ function createFixture(
     id: MAILBOX_ID,
     inboxCount: 1,
     starredCount: 0,
+    lowPriorityCount: 2,
     spamCount: 0,
     trashCount: 0,
     role: 'owner',
@@ -920,6 +984,7 @@ function createFixture(
     hasInbox: true,
     hasSent: false,
     hasStarred: false,
+    hasLowPriority: false,
     hasSpam: false,
     hasTrash: false,
     hasNormal: true,
@@ -947,6 +1012,8 @@ function createFixture(
         trashedAt: null,
         spamAt: null,
         spamReason: null,
+        lowPriorityAt: null,
+        label: null,
         receivedAt: NOW,
         recipients: [
           {

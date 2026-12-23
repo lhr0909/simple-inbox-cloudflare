@@ -22,7 +22,7 @@ const instructionText = z.string().trim().min(1).max(4_000)
 const allDifferent = (values: readonly string[]) => new Set(values).size === values.length
 export const SortingDocumentSchema = z
   .object({
-    model: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,99}$/u, 'Expected a model name'),
+    model: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,99}$/, 'Expected a model name'),
     instructions: instructionText,
     criteria: z
       .object({

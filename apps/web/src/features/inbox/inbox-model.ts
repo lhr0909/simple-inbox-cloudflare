@@ -84,6 +84,8 @@ export function threadMatchesFolder(thread: ThreadSummary, folder: ThreadFolder)
       return thread.hasStarred
     case 'sent':
       return thread.hasSent
+    case 'low_priority':
+      return thread.hasLowPriority
     case 'spam':
       return thread.hasSpam
     case 'trash':

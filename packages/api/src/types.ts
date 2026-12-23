@@ -116,6 +116,7 @@ export type InboxRepositoryPort = Pick<
   | 'getThreadDetail'
   | 'listMailboxAccess'
   | 'listMailboxes'
+  | 'listSortingQueue'
   | 'listThreads'
   | 'markThreadRead'
   | 'patchMessageState'
