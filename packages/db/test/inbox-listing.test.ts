@@ -13,7 +13,16 @@ import {
 } from './support/fixtures'
 import { TestD1Database } from './support/d1'
 
-type MessageState = 'archived' | 'read' | 'sent' | 'spam' | 'starred' | 'trash' | 'unread'
+type MessageState =
+  | 'archived'
+  | 'low'
+  | 'low trash'
+  | 'read'
+  | 'sent'
+  | 'spam'
+  | 'starred'
+  | 'trash'
+  | 'unread'
 
 /** Conversations per mailbox, each `[last message time, states of its messages]`. */
 const MAIL: Record<string, [number, MessageState[]][]> = {
@@ -35,21 +44,30 @@ const MAIL: Record<string, [number, MessageState[]][]> = {
     [2, ['starred']],
     [7, ['sent']],
     [6, []],
+    [2, ['low']],
+    [2, ['low', 'unread']],
+    [2, ['low', 'archived']],
+    [2, ['low', 'spam']],
+    [2, ['low trash']],
   ],
 }
+const NORMAL = (state: MessageState) => !['low trash', 'spam', 'trash'].includes(state)
 const FOLDERS: Record<ThreadFolder, (states: MessageState[]) => boolean> = {
-  all: (states) => states.some((state) => state !== 'spam' && state !== 'trash'),
+  all: (states) => states.some(NORMAL),
   archive: (states) =>
     states.some((state) => state === 'archived' || state === 'sent') &&
     !states.some((state) => ['read', 'starred', 'unread'].includes(state)),
   inbox: (states) => states.some((state) => ['read', 'starred', 'unread'].includes(state)),
+  low_priority: (states) => states.includes('low'),
   sent: (states) => states.includes('sent'),
   spam: (states) => states.includes('spam'),
   starred: (states) => states.includes('starred'),
-  trash: (states) => states.includes('trash'),
+  trash: (states) => states.includes('trash') || states.includes('low trash'),
 }
 const COLUMNS: Record<MessageState, string> = {
   archived: `inbox = 0, read_at = ${NOW}`,
+  low: `inbox = 0, low_priority_at = ${NOW}`,
+  'low trash': `inbox = 0, low_priority_at = ${NOW}, trashed_at = ${NOW}, read_at = ${NOW}`,
   read: `read_at = ${NOW}`,
   sent: 'inbox = 0',
   spam: `spam_at = ${NOW}, spam_reason = 'manual'`,
@@ -57,6 +75,7 @@ const COLUMNS: Record<MessageState, string> = {
   trash: `trashed_at = ${NOW}`,
   unread: 'inbox = 1',
 }
+const UNREAD: readonly MessageState[] = ['low', 'unread']
 const OWNED = ['blocked', 'empty', 'hidden', 'support']
 const VISIBLE = { all: OWNED, support: ['support'] }
 
@@ -90,6 +109,7 @@ describe('inbox listing results', () => {
           forwardTo: null,
           id: mailbox,
           inboxCount: count(mailbox, 'inbox'),
+          lowPriorityCount: count(mailbox, 'low_priority'),
           renderHtml: false,
           role: 'owner',
           senderAlias: null,
@@ -133,7 +153,7 @@ describe('inbox listing results', () => {
             })),
           )
           .filter(({ states }) => FOLDERS[folder](states))
-          .filter(({ states }) => !unreadOnly || states.includes('unread'))
+          .filter(({ states }) => !unreadOnly || states.some((state) => UNREAD.includes(state)))
           .sort((left, right) => right.at - left.at || (left.id < right.id ? 1 : -1))
           .map(({ id }) => id)
         for (const limit of [1, 2, 50]) {
@@ -196,7 +216,7 @@ async function seed(): Promise<TestD1Database> {
         insert(database.sqlite, message, mailbox, thread, NOW + at)
         database.sqlite.prepare(`UPDATE messages SET ${COLUMNS[state]} WHERE id = ?`).run(message)
       }
-      const unread = states.filter((state) => state === 'unread').length
+      const unread = states.filter((state) => UNREAD.includes(state)).length
       database.sqlite
         .prepare('UPDATE threads SET message_count = ?, unread_count = ? WHERE id = ?')
         .run(states.length, unread, thread)

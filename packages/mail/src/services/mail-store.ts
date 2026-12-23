@@ -1,5 +1,6 @@
 import {
   AuthRepository,
+  SortingRepository,
   SpamRuleRepository,
   MailProjectionRepository,
   OutboundSendRepository,
@@ -64,6 +65,7 @@ export class D1MailStore implements MailStore {
   readonly #db: InboxDatabase
   readonly #outbound: OutboundSendRepository
   readonly #projection: MailProjectionRepository
+  readonly #sorting: SortingRepository
 
   constructor(binding: D1Database) {
     this.#binding = binding
@@ -71,6 +73,7 @@ export class D1MailStore implements MailStore {
     this.#db = createInboxDatabase(binding)
     this.#outbound = new OutboundSendRepository(binding)
     this.#projection = new MailProjectionRepository(binding)
+    this.#sorting = new SortingRepository(binding)
   }
 
   async listSpamRules(ownerEmail: string) {
@@ -78,23 +81,7 @@ export class D1MailStore implements MailStore {
   }
 
   async suppressForward(messageId: string, reason: string, now: number): Promise<void> {
-    await this.#db
-      .update(messages)
-      .set({
-        spamAt: now,
-        spamReason: reason,
-        inbox: false,
-        forwardState: 'not_applicable',
-        retryability: 'not_retryable',
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.forwardState, 'pending'),
-          isNull(messages.forwardAttemptedAt),
-        ),
-      )
+    await this.#sorting.markPendingForwardAsSpam(messageId, reason, now)
   }
 
   async ensureMailbox(input: {

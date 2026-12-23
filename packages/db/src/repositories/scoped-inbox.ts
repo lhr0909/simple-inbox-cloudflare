@@ -1,3 +1,4 @@
+import type { MessageLabel } from '@cloudflare-inbox/contracts/sorting'
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { alias, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
@@ -8,6 +9,7 @@ import {
   attachments,
   mailboxMembers,
   mailboxes,
+  messageLabels,
   messageRecipients,
   messageReferences,
   messages,
@@ -15,6 +17,7 @@ import {
   threadTags,
   threads,
 } from '../schema'
+import { messageLabelSelection, toMessageLabel, type MessageLabelRow } from './sorting'
 
 export interface MessageStatePatch {
   read?: boolean | undefined
@@ -28,7 +31,17 @@ export interface AuthenticatedActor {
   mailboxIds?: readonly string[] | null | undefined
 }
 
-export type ThreadFolder = 'inbox' | 'starred' | 'all' | 'archive' | 'spam' | 'trash' | 'sent'
+export type MoveAuthor = 'agent' | 'owner'
+
+export type ThreadFolder =
+  | 'inbox'
+  | 'starred'
+  | 'all'
+  | 'archive'
+  | 'low_priority'
+  | 'spam'
+  | 'trash'
+  | 'sent'
 
 export interface ListThreadsInput {
   cursor?: string
@@ -42,6 +55,7 @@ export interface ThreadSummary {
   hasInbox: boolean
   hasSent: boolean
   hasStarred: boolean
+  hasLowPriority: boolean
   hasSpam: boolean
   hasTrash: boolean
   hasNormal: boolean
@@ -95,6 +109,7 @@ export interface MailboxSummary {
   forwardTo: string | null
   id: string
   inboxCount: number
+  lowPriorityCount: number
   starredCount: number
   spamCount: number
   trashCount: number
@@ -132,6 +147,29 @@ export interface MessageReferenceProjection {
   position: number
 }
 
+export interface ListSortingQueueInput {
+  cursor?: string
+  limit?: number
+  now: number
+  since: number
+}
+
+export interface SortingQueueItem {
+  from: ThreadParticipant
+  label: MessageLabel
+  mailboxId: string
+  messageId: string
+  reason: 'sample' | 'unsure'
+  receivedAt: number
+  subject: string
+  threadId: string
+}
+
+export interface SortingQueuePage {
+  items: SortingQueueItem[]
+  nextCursor: string | null
+}
+
 export interface MessageAttachmentMetadata {
   contentId: string | null
   disposition: string
@@ -167,6 +205,8 @@ export interface ThreadDetailProjection {
     trashedAt: number | null
     spamAt: number | null
     spamReason: string | null
+    lowPriorityAt: number | null
+    label: MessageLabel | null
     readAt: number | null
     receivedAt: number | null
     recipients: Omit<VisibleMessageRecipient, 'messageId'>[]
@@ -243,6 +283,7 @@ export class MailboxScopedRepository {
         all: has('all'),
         archive: has('archive'),
         inbox: has('inbox'),
+        lowPriority: has('low_priority'),
         mailboxId: m.mailboxId,
         sent: has('sent'),
         spam: has('spam'),
@@ -282,6 +323,7 @@ export class MailboxScopedRepository {
         blocked: this.#blockedMailbox(),
         id: mailboxes.id,
         inboxCount: total(conversations.inbox),
+        lowPriorityCount: total(conversations.lowPriority),
         starredCount: total(conversations.starred),
         spamCount: total(conversations.spam),
         trashCount: total(conversations.trash),
@@ -456,6 +498,8 @@ export class MailboxScopedRepository {
         trashedAt: messages.trashedAt,
         spamAt: messages.spamAt,
         spamReason: messages.spamReason,
+        lowPriorityAt: messages.lowPriorityAt,
+        label: messageLabelSelection,
         readAt: messages.readAt,
         rawAvailable: sql<boolean>`${messages.rawDeletedAt} IS NULL`.mapWith((value) =>
           Boolean(value),
@@ -479,6 +523,7 @@ export class MailboxScopedRepository {
           sql`EXISTS (SELECT 1 FROM json_each(${this.#scope}) scope WHERE scope.type = 'null' OR scope.value = ${mailboxMembers.mailboxId})`,
         ),
       )
+      .leftJoin(messageLabels, eq(messageLabels.messageId, messages.id))
       .where(eq(messages.threadId, threadId))
       .orderBy(asc(messages.sentAt), asc(messages.id))
   }
@@ -611,8 +656,9 @@ export class MailboxScopedRepository {
     return {
       thread,
       messages: messageRows.map(
-        ({ fromAddress, fromName, retryability, safeErrorCode, ...message }) => ({
+        ({ fromAddress, fromName, label, retryability, safeErrorCode, ...message }) => ({
           ...message,
+          label: toMessageLabel(label),
           attachments: attachmentRows
             .filter((attachment) => attachment.messageId === message.id)
             .map(({ messageId: _messageId, ...attachment }) => attachment),
@@ -713,10 +759,78 @@ export class MailboxScopedRepository {
     return row
   }
 
+  async listSortingQueue(input: ListSortingQueueInput): Promise<SortingQueuePage> {
+    assertUnixMilliseconds(input.now)
+    const limit = clampThreadPageSize(input.limit)
+    const after =
+      input.cursor === undefined ? { id: '', lastMessageAt: 0 } : decodeThreadCursor(input.cursor)
+    const { results } = await this.#binding
+      .prepare(`
+        WITH
+          readable AS (
+            SELECT mm.mailbox_id FROM mailbox_members mm
+            WHERE mm.user_id = ? AND EXISTS (SELECT 1 FROM json_each(?) scope WHERE scope.type = 'null' OR scope.value = mm.mailbox_id)
+          ),
+          hidden AS (
+            SELECT l.message_id, row_number() OVER (
+              PARTITION BY (l.created_at - ${FIRST_MONDAY_MS}) / ${WEEK_MS}
+              ORDER BY substr(l.message_id, -12), l.message_id
+            ) AS place
+            FROM message_labels l
+            INNER JOIN messages m ON m.id = l.message_id
+            WHERE l.decided_by = 'gemini' AND l.tier = 'hide'
+              AND l.created_at >= ? AND l.created_at < ?
+              AND m.mailbox_id IN (SELECT mailbox_id FROM readable)
+          ),
+          queued AS (
+            SELECT message_id, 'unsure' AS reason FROM message_labels l
+            WHERE l.decided_by = 'gemini' AND l.tier = 'check' AND l.created_at >= ?
+            UNION ALL
+            SELECT message_id, 'sample' FROM hidden WHERE place <= ${WEEKLY_SAMPLE_SIZE}
+          )
+        SELECT l.message_id AS messageId, queued.reason, m.thread_id AS threadId,
+          m.mailbox_id AS mailboxId, l.created_at AS receivedAt, m.from_address AS fromAddress,
+          m.from_name AS fromName, m.subject, l.version_id AS versionId, l.label,
+          l.decided_by AS decidedBy, l.owner_label AS ownerLabel,
+          l.support_probability AS supportProbability,
+          l.worth_reading_probability AS worthReadingProbability,
+          l.low_priority_probability AS lowPriorityProbability,
+          l.spam_probability AS spamProbability
+        FROM queued
+        CROSS JOIN message_labels l ON l.message_id = queued.message_id
+        CROSS JOIN messages m ON m.id = l.message_id
+        WHERE m.mailbox_id IN (SELECT mailbox_id FROM readable)
+          AND (l.created_at, l.message_id) > (?, ?)
+        ORDER BY l.created_at, l.message_id
+        LIMIT ?
+      `)
+      .bind(
+        this.#actorUserId,
+        this.#scope,
+        startOfWeek(input.since),
+        startOfWeek(input.now - WEEK_SETTLING_MS),
+        Math.max(input.since, after.lastMessageAt),
+        after.lastMessageAt,
+        after.id,
+        limit + 1,
+      )
+      .all<SortingQueueRow>()
+    const items = results.slice(0, limit).map(toSortingQueueItem)
+    const last = items.at(-1)
+    return {
+      items,
+      nextCursor:
+        results.length > limit && last !== undefined
+          ? encodeThreadCursor({ id: last.messageId, lastMessageAt: last.receivedAt })
+          : null,
+    }
+  }
+
   async patchMessageState(
     threadId: string,
     patch: MessageStatePatch,
     now: number,
+    movedBy: MoveAuthor = 'agent',
   ): Promise<boolean> {
     assertUnixMilliseconds(now)
     const sets = ['updated_at = max(updated_at, ?)']
@@ -731,13 +845,24 @@ export class MailboxScopedRepository {
     }
     switch (patch.location) {
       case 'archive':
-        sets.push('inbox = 0')
+        sets.push('inbox = 0', 'low_priority_at = NULL')
         break
       case 'inbox':
-        sets.push('inbox = 1', 'trashed_at = NULL', 'spam_at = NULL', 'spam_reason = NULL')
+        sets.push(
+          'inbox = 1',
+          'trashed_at = NULL',
+          'spam_at = NULL',
+          'spam_reason = NULL',
+          'low_priority_at = NULL',
+        )
         break
       case 'spam':
-        sets.push('spam_at = ?', "spam_reason = 'manual'", 'trashed_at = NULL')
+        sets.push(
+          'spam_at = ?',
+          "spam_reason = 'manual'",
+          'trashed_at = NULL',
+          'low_priority_at = NULL',
+        )
         values.push(now)
         break
       case 'trash':
@@ -748,19 +873,22 @@ export class MailboxScopedRepository {
         sets.push('trashed_at = NULL')
         break
       case 'not_spam':
-        sets.push('spam_at = NULL', 'spam_reason = NULL', 'inbox = 1')
+        sets.push('spam_at = NULL', 'spam_reason = NULL', 'inbox = 1', 'low_priority_at = NULL')
         break
     }
     if (sets.length === 1) throw new TypeError('Supply a message state change.')
     if (patch.messageIds && (patch.messageIds.length === 0 || patch.messageIds.length > 80))
       throw new TypeError('Invalid message selection.')
     const ids = patch.messageIds ? `AND id IN (${patch.messageIds.map(() => '?').join(',')})` : ''
-    const result = await this.#binding.batch([
+    const selected = `thread_id = ? AND EXISTS (SELECT 1 FROM mailbox_members mm WHERE mm.mailbox_id = messages.mailbox_id AND mm.user_id = ? AND EXISTS (SELECT 1 FROM json_each(?) scope WHERE scope.type = 'null' OR scope.value = mm.mailbox_id)) ${ids}`
+    const selection = [threadId, this.#actorUserId, this.#scope, ...(patch.messageIds ?? [])]
+    const correction =
+      movedBy === 'owner' ? ownerCorrectionSql(patch.location, selected) : undefined
+    const results = await this.#binding.batch([
+      ...(correction === undefined ? [] : [this.#binding.prepare(correction).bind(...selection)]),
       this.#binding
-        .prepare(`UPDATE messages SET ${sets.join(', ')}
-        WHERE thread_id = ? AND EXISTS (SELECT 1 FROM mailbox_members mm WHERE mm.mailbox_id = messages.mailbox_id AND mm.user_id = ? AND EXISTS (SELECT 1 FROM json_each(?) scope WHERE scope.type = 'null' OR scope.value = mm.mailbox_id))
-        ${ids}`)
-        .bind(...values, threadId, this.#actorUserId, this.#scope, ...(patch.messageIds ?? [])),
+        .prepare(`UPDATE messages SET ${sets.join(', ')} WHERE ${selected}`)
+        .bind(...values, ...selection),
       this.#binding
         .prepare(`UPDATE threads SET
         message_count = (SELECT count(*) FROM messages m WHERE m.thread_id = threads.id),
@@ -771,7 +899,7 @@ export class MailboxScopedRepository {
       `)
         .bind(now, now, threadId, this.#actorUserId, this.#scope),
     ])
-    return changed(result[0])
+    return changed(results.at(-2))
   }
 
   async markThreadRead(threadId: string, readAt: number): Promise<boolean> {
@@ -809,11 +937,13 @@ export class MailboxScopedRepository {
     threadId: string,
     archivedAt: number | null,
     now: number,
+    movedBy: MoveAuthor = 'agent',
   ): Promise<boolean> {
     return this.patchMessageState(
       threadId,
       { location: archivedAt === null ? 'inbox' : 'archive' },
       now,
+      movedBy,
     )
   }
 
@@ -934,11 +1064,71 @@ export class MailboxScopedRepository {
   }
 }
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1_000
+const FIRST_MONDAY_MS = Date.UTC(1970, 0, 5)
+const WEEK_SETTLING_MS = 60_000
+const WEEKLY_SAMPLE_SIZE = 10
+
+function startOfWeek(time: number): number {
+  return Math.floor((time - FIRST_MONDAY_MS) / WEEK_MS) * WEEK_MS + FIRST_MONDAY_MS
+}
+
+interface SortingQueueRow
+  extends MessageLabelRow, Pick<SortingQueueItem, 'mailboxId' | 'messageId' | 'reason'> {
+  fromAddress: string
+  fromName: string | null
+  receivedAt: number
+  subject: string
+  threadId: string
+}
+
+function toSortingQueueItem(row: SortingQueueRow): SortingQueueItem {
+  const label = toMessageLabel(row)
+  if (label === null) throw new Error('A queued message has no label.')
+  return {
+    from: { address: row.fromAddress, displayName: row.fromName },
+    label,
+    mailboxId: row.mailboxId,
+    messageId: row.messageId,
+    reason: row.reason,
+    receivedAt: row.receivedAt,
+    subject: row.subject,
+    threadId: row.threadId,
+  }
+}
+
+function ownerCorrectionSql(
+  location: MessageStatePatch['location'],
+  selectedMessages: string,
+): string | undefined {
+  switch (location) {
+    case 'spam':
+      return `INSERT INTO message_labels (message_id, owner_label, created_at)
+        SELECT id, 'spam', received_at FROM messages
+        WHERE direction = 'inbound' AND ${selectedMessages}
+        ON CONFLICT (message_id) DO UPDATE SET owner_label = excluded.owner_label`
+    case 'inbox':
+    case 'not_spam':
+      return `INSERT INTO message_labels (message_id, owner_label, created_at)
+        SELECT id, 'worth_reading', received_at FROM messages
+        WHERE direction = 'inbound' AND (spam_at IS NOT NULL OR low_priority_at IS NOT NULL)
+          AND ${selectedMessages}
+        ON CONFLICT (message_id) DO UPDATE SET owner_label = CASE
+          WHEN label IN ('support', 'worth_reading') THEN label
+          WHEN support_probability > worth_reading_probability THEN 'support'
+          ELSE 'worth_reading'
+        END`
+    default:
+      return undefined
+  }
+}
+
 const normalMessageSql = 'm.spam_at IS NULL AND m.trashed_at IS NULL'
 const messageInFolderSql: Record<ThreadFolder, string> = {
   inbox: `${normalMessageSql} AND m.inbox = 1`,
   all: normalMessageSql,
-  archive: `${normalMessageSql} AND m.inbox = 0`,
+  archive: `${normalMessageSql} AND m.inbox = 0 AND m.low_priority_at IS NULL`,
+  low_priority: `${normalMessageSql} AND m.low_priority_at IS NOT NULL`,
   sent: `${normalMessageSql} AND m.direction = 'outbound' AND m.send_state = 'sent'`,
   starred: `${normalMessageSql} AND m.starred_at IS NOT NULL`,
   spam: 'm.spam_at IS NOT NULL AND m.trashed_at IS NULL',
@@ -997,15 +1187,20 @@ const tagsJsonProjection = sql<string>`coalesce((
   ) AS tag_summary
 ), '[]')`
 
+const foldersJsonProjection = sql<string>`(
+  SELECT json_object(${sql.raw(
+    (Object.keys(messageInFolderSql) as ThreadFolder[])
+      .map((folder) => `'${folder}', max(${messageInFolderSql[folder]})`)
+      .join(', '),
+  )})
+  FROM messages AS m
+  WHERE m.thread_id = ${threads.id} AND m.mailbox_id = ${threads.mailboxId}
+)`
+
 const threadSummarySelection = {
-  hasInbox: sql<boolean>`${sql.raw(folderSql('inbox', 'threads'))}`.mapWith(Boolean),
-  hasSent: sql<boolean>`${sql.raw(folderSql('sent', 'threads'))}`.mapWith(Boolean),
-  hasStarred: sql<boolean>`${sql.raw(folderSql('starred', 'threads'))}`.mapWith(Boolean),
-  hasSpam: sql<boolean>`${sql.raw(folderSql('spam', 'threads'))}`.mapWith(Boolean),
-  hasTrash: sql<boolean>`${sql.raw(folderSql('trash', 'threads'))}`.mapWith(Boolean),
-  hasNormal: sql<boolean>`${sql.raw(folderSql('all', 'threads'))}`.mapWith(Boolean),
   archivedAt: threads.archivedAt,
   attachmentCount: attachmentCountProjection,
+  foldersJson: foldersJsonProjection,
   id: threads.id,
   lastMessageAt: threads.lastMessageAt,
   lastMessageDirection: threads.lastMessageDirection,
@@ -1021,7 +1216,16 @@ const threadSummarySelection = {
   workflowState: threads.workflowState,
 }
 
-interface ThreadSummaryRow extends Omit<ThreadSummary, 'participants' | 'tags'> {
+type ThreadFolderFlags = Pick<
+  ThreadSummary,
+  'hasInbox' | 'hasLowPriority' | 'hasNormal' | 'hasSent' | 'hasSpam' | 'hasStarred' | 'hasTrash'
+>
+
+interface ThreadSummaryRow extends Omit<
+  ThreadSummary,
+  'participants' | 'tags' | keyof ThreadFolderFlags
+> {
+  foldersJson: string
   participantsJson: string
   tagsJson: string
 }
@@ -1039,12 +1243,26 @@ function toThreadPage(rows: ThreadSummaryRow[], limit: number): ThreadPage {
 }
 
 function toThreadSummary(row: ThreadSummaryRow): ThreadSummary {
-  const { participantsJson, tagsJson, ...summary } = row
+  const { foldersJson, participantsJson, tagsJson, ...summary } = row
   return {
     ...summary,
+    ...parseThreadFolders(foldersJson),
     attachmentCount: Number(summary.attachmentCount),
     participants: parseThreadParticipants(participantsJson),
     tags: parseThreadTags(tagsJson),
+  }
+}
+
+function parseThreadFolders(value: string): ThreadFolderFlags {
+  const folders = JSON.parse(value) as Record<ThreadFolder, number | null>
+  return {
+    hasInbox: folders.inbox === 1,
+    hasLowPriority: folders.low_priority === 1,
+    hasNormal: folders.all === 1,
+    hasSent: folders.sent === 1,
+    hasSpam: folders.spam === 1,
+    hasStarred: folders.starred === 1,
+    hasTrash: folders.trash === 1,
   }
 }
 

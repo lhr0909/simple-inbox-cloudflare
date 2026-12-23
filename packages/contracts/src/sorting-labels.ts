@@ -26,3 +26,5 @@ export const MessageLabelSchema = z
   .strict()
   .openapi('MessageLabel')
 export type MessageLabel = z.infer<typeof MessageLabelSchema>
+
+export type SortingTier = 'check' | 'hide' | 'show'

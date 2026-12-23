@@ -4,6 +4,7 @@ import {
   type SortingDocument,
   type SortingLabel,
   type SortingProbabilities,
+  type SortingTier,
 } from '@cloudflare-inbox/contracts/sorting'
 
 export const DECISIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions'
@@ -14,7 +15,6 @@ const NO_PRODUCT = 'none. This mailbox belongs to the owner and has no product.'
 const FLOAT_ERROR = 1e-9
 const SUM_TOLERANCE = 0.02
 
-export type SortingTier = 'hide' | 'show' | 'check'
 export type SortingDecision = Readonly<{ label: SortingLabel; tier: SortingTier }>
 
 export type SortableEmail = Readonly<{
