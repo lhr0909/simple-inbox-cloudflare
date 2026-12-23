@@ -36,7 +36,13 @@ const test = base.extend<{ sortedHarness: InboxTestHarness }>({
   baseURL: async ({ sortedHarness }, use) => use(sortedHarness.origin),
 })
 
-async function deliver(harness: InboxTestHarness, from: string, subject: string, minute: number) {
+async function deliver(
+  harness: InboxTestHarness,
+  from: string,
+  subject: string,
+  minute: number,
+  inReplyTo?: number,
+) {
   await injectSyntheticInbound(
     harness,
     [
@@ -44,6 +50,7 @@ async function deliver(harness: InboxTestHarness, from: string, subject: string,
       'To: inbox@example.test',
       `Subject: ${subject}`,
       `Message-ID: <low-${minute}@example.test>`,
+      ...(inReplyTo === undefined ? [] : [`In-Reply-To: <low-${inReplyTo}@example.test>`]),
       `Date: Sat, 01 Aug 2026 12:${String(minute).padStart(2, '0')}:00 +0000`,
       '',
       `${subject} body.`,
@@ -143,4 +150,69 @@ test('keeps Low priority mail out of the Inbox until it is moved there', async (
   await expect(conversation.getByText('Sorted as spam', { exact: true })).toBeVisible()
   await capture('sorted-as-spam')
   expect(errors).toEqual([])
+})
+
+test('moves sorted spam and its Low priority reply to the Inbox together', async ({
+  page,
+  sortedHarness: harness,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) === 900, 'Desktop and mobile cover both layouts.')
+  await deliver(harness, 'ann@junk.example.test', 'Mixed offer', 1)
+  await deliver(harness, 'ann@news.example.test', 'Re: Mixed offer', 2, 1)
+  const mobile = (page.viewportSize()?.width ?? 0) < 768
+  await page.goto(`/auth/verify?token=${encodeURIComponent(TEST_MAGIC_TOKEN)}`)
+  await expect(page).toHaveURL((url) => url.pathname === '/inbox')
+  await page.goto(`/inbox?mailbox=${TEST_IDS.mailbox}&folder=spam`)
+  const list = page.getByTestId('thread-list')
+  const conversation = page.getByTestId('conversation-pane')
+  await expect(list.locator('time').first()).not.toHaveText(/^\d{4}-\d{2}-\d{2}$/u)
+  await list.getByRole('button', { name: /Mixed offer/u }).click()
+  await conversation.getByRole('button', { name: 'Expand all' }).click()
+  await expect(conversation.getByText('Sorted as spam', { exact: true })).toBeVisible()
+  await expect(conversation.getByText('Low priority', { exact: true })).toBeVisible()
+  await expect(conversation.getByText('New', { exact: true })).toHaveCount(0)
+
+  const serverLoads: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && /\/(?:api\/v1|_serverFn)\//u.test(request.url()))
+      serverLoads.push(request.url())
+  })
+  await conversation.getByRole('button', { name: 'Move to Inbox' }).click()
+  await expect(conversation.getByRole('button', { name: 'Archive', exact: true })).toBeVisible()
+  await expect(conversation.getByText('Sorted as spam', { exact: true })).toHaveCount(0)
+  await expect(conversation.getByText('Low priority', { exact: true })).toHaveCount(0)
+  await expect(conversation.getByRole('button', { name: 'Not spam', exact: true })).toHaveCount(0)
+  await expect(conversation.getByRole('button', { name: 'Spam', exact: true })).toBeVisible()
+  expect(serverLoads).toEqual([])
+
+  const threadId = new URL(page.url()).searchParams.get('thread')!
+  const detail = (await (await page.request.get(`/api/v1/threads/${threadId}`)).json()) as {
+    messages: Record<string, unknown>[]
+    thread: Record<string, unknown>
+  }
+  expect(detail.thread).toMatchObject({ hasInbox: true, hasLowPriority: false, hasSpam: false })
+  expect(detail.messages).toHaveLength(2)
+  for (const message of detail.messages) {
+    expect(message).toMatchObject({ inbox: true, lowPriorityAt: null, spamAt: null })
+  }
+
+  if (mobile) await page.getByRole('button', { name: 'Back to conversations' }).click()
+  const stored = await counts(page)
+  expect(stored).toMatchObject({ all: 1, inbox: 1, low_priority: 0, spam: 0, trash: 0 })
+  const folders = page
+    .getByRole('navigation', { name: 'Mailbox folders' })
+    .filter({ visible: true })
+  for (const [label, key] of [
+    ['Inbox', 'inbox'],
+    ['Starred', 'starred'],
+    ['Sent', 'sent'],
+    ['All Mail', 'all'],
+    ['Low priority', 'low_priority'],
+    ['Spam', 'spam'],
+    ['Trash', 'trash'],
+  ] as const) {
+    await expect(folders.getByRole('button', { name: new RegExp(`^${label}\\b`, 'u') })).toHaveText(
+      new RegExp(`${label}\\s*${stored[key]}$`, 'u'),
+    )
+  }
 })
