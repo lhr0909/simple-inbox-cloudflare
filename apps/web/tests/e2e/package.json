@@ -8,6 +8,7 @@
     "test:e2e": "playwright test --config playwright.config.ts"
   },
   "devDependencies": {
+    "@cloudflare-inbox/contracts": "workspace:*",
     "@cloudflare-inbox/test-harness": "workspace:*",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",

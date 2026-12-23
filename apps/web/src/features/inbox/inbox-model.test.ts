@@ -89,6 +89,59 @@ describe('inbox presentation model', () => {
     expect(projected.mailboxes[0]?.counts.unread).toBe(data.mailboxes[0]!.counts.unread - 2)
   })
 
+  it('reads an unread email outside the Inbox without lowering the Inbox unread count', () => {
+    const [summary] = data.threads.filter((thread) => thread.unreadCount === 2)
+    for (const hidden of [{ hasLowPriority: true }, { hasNormal: false, hasSpam: true }]) {
+      const thread = { ...summary!, archivedAt: null, hasInbox: false, ...hidden }
+      const projected = applyOptimisticThreadStates(
+        { ...data, threads: [thread] },
+        { [thread.id]: { unreadCount: 0 } },
+      )
+      expect(projected.threads[0]?.unreadCount).toBe(0)
+      expect(projected.mailboxes[0]?.counts).toEqual(data.mailboxes[0]!.counts)
+    }
+  })
+
+  it('moves a Low priority conversation to the Inbox with its counts and its mark', () => {
+    const { messages, thread } = data.selectedThread!
+    const hidden = { ...thread, hasInbox: false, hasLowPriority: true }
+    const before = {
+      ...data,
+      mailboxes: data.mailboxes.map((mailbox) => ({
+        ...mailbox,
+        counts: { ...mailbox.counts, low_priority: 1 },
+      })),
+      selectedThread: {
+        messages: messages.map((message) => ({
+          ...message,
+          lowPriorityAt: message.direction === 'inbound' ? message.sentAt : null,
+        })),
+        thread: hidden,
+      },
+      threads: [hidden],
+    }
+    const projected = applyOptimisticThreadStates(
+      before,
+      { [thread.id]: { archivedAt: null, unreadCount: 1 } },
+      { folder: 'low_priority', unreadOnly: false },
+    )
+    expect(projected.threads).toEqual([])
+    expect(projected.selectedThread?.thread).toMatchObject({
+      hasInbox: true,
+      hasLowPriority: false,
+    })
+    expect(
+      projected.selectedThread?.messages.every(({ lowPriorityAt }) => lowPriorityAt === null),
+    ).toBe(true)
+    const { counts } = data.mailboxes[0]!
+    expect(projected.mailboxes[0]?.counts).toMatchObject({
+      all: counts.all,
+      inbox: counts.inbox + 1,
+      low_priority: 0,
+      unread: counts.unread + 1,
+    })
+  })
+
   it('lists every inbound message as an explicit reply target', () => {
     expect(
       inboundReplyTargets(data.selectedThread?.messages ?? []).map((message) => message.id),

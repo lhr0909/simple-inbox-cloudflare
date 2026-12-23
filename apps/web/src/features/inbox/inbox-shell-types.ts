@@ -5,7 +5,7 @@ import type { ThreadSummary } from '@cloudflare-inbox/contracts/threads'
 
 import type { InboxData, InboxQuery, NewMessageDraft, ReplyDraft } from './inbox-types'
 
-export type BulkMoveLocation = 'trash' | 'spam' | 'restore' | 'not_spam'
+export type BulkMoveLocation = 'inbox' | 'trash' | 'spam' | 'restore' | 'not_spam'
 
 export type BulkMoveResult = Readonly<{ succeeded: readonly string[]; failed: readonly string[] }>
 

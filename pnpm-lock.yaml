@@ -465,6 +465,9 @@ importers:
 
   apps/web/tests/e2e:
     devDependencies:
+      '@cloudflare-inbox/contracts':
+        specifier: workspace:*
+        version: link:../../../../packages/contracts
       '@cloudflare-inbox/test-harness':
         specifier: workspace:*
         version: link:../../../../packages/test-harness

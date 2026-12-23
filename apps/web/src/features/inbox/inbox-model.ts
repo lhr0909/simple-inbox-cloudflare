@@ -191,8 +191,8 @@ export function applyOptimisticThreadStates(
       if (thread.mailboxId !== mailbox.id) continue
       const projected = applyThreadState(thread, updates[thread.id])
 
-      const previousUnread = thread.archivedAt === null ? thread.unreadCount : 0
-      const projectedUnread = projected.archivedAt === null ? projected.unreadCount : 0
+      const previousUnread = thread.hasInbox ? thread.unreadCount : 0
+      const projectedUnread = projected.hasInbox ? projected.unreadCount : 0
       counts.unread = Math.max(0, counts.unread + projectedUnread - previousUnread)
       for (const folder of [
         'inbox',
@@ -200,6 +200,7 @@ export function applyOptimisticThreadStates(
         'archive',
         'starred',
         'sent',
+        'low_priority',
         'spam',
         'trash',
       ] as const) {
@@ -229,14 +230,16 @@ export function applyOptimisticThreadStates(
     selectedThread: {
       ...selectedThread,
       thread: applyThreadState(selectedThread.thread, update),
-      messages:
-        update.unreadCount === 0 && readAt !== undefined
-          ? selectedThread.messages.map((message) =>
-              message.direction === 'inbound' && message.readAt === null
-                ? { ...message, readAt }
-                : message,
-            )
-          : selectedThread.messages,
+      messages: selectedThread.messages.map((message) => ({
+        ...message,
+        ...(update.archivedAt === undefined ? {} : { lowPriorityAt: null }),
+        ...(update.unreadCount === 0 &&
+        readAt !== undefined &&
+        message.direction === 'inbound' &&
+        message.readAt === null
+          ? { readAt }
+          : {}),
+      })),
     },
   }
 }
@@ -250,7 +253,11 @@ function applyThreadState(
     ...thread,
     ...(update.archivedAt === undefined
       ? {}
-      : { archivedAt: update.archivedAt, hasInbox: update.archivedAt === null }),
+      : {
+          archivedAt: update.archivedAt,
+          hasInbox: update.archivedAt === null,
+          hasLowPriority: false,
+        }),
     ...(update.unreadCount === undefined ? {} : { unreadCount: update.unreadCount }),
   }
 }
