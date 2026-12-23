@@ -24,6 +24,10 @@
     "./email-presentation": {
       "types": "./src/email-presentation.ts",
       "import": "./src/email-presentation.ts"
+    },
+    "./sorting": {
+      "types": "./src/sorting.ts",
+      "import": "./src/sorting.ts"
     }
   },
   "scripts": {
@@ -31,7 +35,11 @@
     "test": "vp test run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
+  "dependencies": {
+    "@cloudflare-inbox/contracts": "workspace:*"
+  },
   "devDependencies": {
+    "tsx": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
