@@ -196,6 +196,34 @@ describe('0009 on an installation that already has tokens, mail, and uploads', (
   })
 })
 
+describe('0010 on the same installation', () => {
+  const INDEXES = '0010_row_read_indexes.sql'
+
+  it('changes no row and no answer, also when it arrives after 0009', async () => {
+    const db = installationBeforeUpgrade()
+    db.migrate([UPGRADE])
+    const inbox = new MailboxScopedRepository(db.asD1(), { userId: 'owner' })
+    const answers = async () => [
+      await inbox.listMailboxes(),
+      await inbox.listThreads({ folder: 'all' }),
+      await inbox.getThreadDetail('thread_inbox'),
+    ]
+    const rows = allRows(db.sqlite)
+    const before = await answers()
+    expect(before).toMatchObject([
+      [{ id: 'inbox' }, { id: 'sales' }],
+      { items: [{ id: 'thread_sales' }, { id: 'thread_inbox' }] },
+      { messages: [{ id: 'mail_1' }, { id: 'mail_sent' }] },
+    ])
+
+    db.migrate([INDEXES])
+
+    expect(allRows(db.sqlite)).toEqual(rows)
+    expect(await answers()).toEqual(before)
+    expect(schema(db)).toEqual(schema(upgradedInstallation().db))
+  })
+})
+
 describe('deleting rows that 0009 connects', () => {
   it('takes away access with a deleted inbox and never widens it', async () => {
     const { auth, binding, db } = upgradedInstallation()
@@ -360,6 +388,10 @@ function allRows(db: DatabaseSync) {
   return Object.fromEntries(
     tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}"`).all()]),
   )
+}
+
+function schema(db: TestD1Database) {
+  return db.sqlite.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all()
 }
 
 async function reach(inbox: MailboxScopedRepository) {
