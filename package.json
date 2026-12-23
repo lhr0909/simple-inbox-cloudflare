@@ -9,6 +9,7 @@
     "check": "vp check && node packages/tooling/scripts/check-boundaries.mjs",
     "check:boundaries": "node packages/tooling/scripts/check-boundaries.mjs",
     "check:generated": "node packages/tooling/scripts/check-generated.mjs",
+    "sorting": "packages/db/node_modules/.bin/tsx packages/db/scripts/sorting.ts",
     "dev": "wrangler d1 migrations apply DB --local --config wrangler.jsonc && vp run @cloudflare-inbox/web#dev",
     "typegen": "vp run @cloudflare-inbox/web#cf-typegen",
     "test": "vp test",
