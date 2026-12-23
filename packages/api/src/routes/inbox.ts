@@ -84,7 +84,7 @@ export function registerInboxRoutes(app: OpenAPIHono<ApiEnv>, dependencies: ApiD
     const input = context.req.valid('json')
     const address = normalizeEmailAddress(input.address)
     const repository = dependencies.inboxRepository(context.env, actor.userId, actor.mailboxIds)
-    const known = await repository.listMailboxes()
+    const known = await repository.listMailboxAccess()
     const domain = address.slice(address.lastIndexOf('@') + 1)
     if (
       domain !== context.env.MAIL_DOMAIN &&

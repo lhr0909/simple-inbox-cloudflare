@@ -37,7 +37,7 @@ export function registerApiTokenRoutes(
     if (input.mailboxIds !== null) {
       const mailboxes = await dependencies
         .inboxRepository(context.env, actor.userId)
-        .listMailboxes()
+        .listMailboxAccess()
       if (input.mailboxIds.some((id) => !mailboxes.some((mailbox) => mailbox.id === id)))
         throw new ApiFault('mailbox_not_found')
     }

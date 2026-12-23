@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
+import { alias, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 import { clampThreadPageSize, decodeThreadCursor, encodeThreadCursor } from '../cursor'
 import { createInboxDatabase, type InboxDatabase } from '../database'
@@ -78,6 +79,8 @@ export interface ThreadPage {
 export interface SearchThreadsInput extends ListThreadsInput {
   query: string
 }
+
+export type MailboxAccess = Pick<MailboxSummary, 'address' | 'id' | 'role'>
 
 export interface MailboxSummary {
   activeCount: number
@@ -222,23 +225,54 @@ export class MailboxScopedRepository {
     this.#db = createInboxDatabase(binding)
   }
 
-  async listMailboxes(): Promise<MailboxSummary[]> {
-    const countFolder = (folder: ThreadFolder) =>
-      sql<number>`coalesce(sum(case when ${sql.raw(folderSql(folder, 'threads'))} then 1 else 0 end), 0)`
-    const activeCount = countFolder('all')
-    const inboxCount = countFolder('inbox')
-    const archiveCount = countFolder('archive')
-    const starredCount = countFolder('starred')
-    const spamCount = countFolder('spam')
-    const trashCount = countFolder('trash')
-    const sentCount = countFolder('sent')
-    const unreadCount = sql<number>`coalesce(sum((SELECT count(*) FROM messages m WHERE m.thread_id = ${threads.id} AND m.direction = 'inbound' AND m.read_at IS NULL AND m.inbox = 1 AND m.spam_at IS NULL AND m.trashed_at IS NULL)), 0)`
+  /** The actor's mailboxes without folder counts, which would read every message in them. */
+  async listMailboxAccess(): Promise<MailboxAccess[]> {
+    return this.#db
+      .select({ address: mailboxes.address, id: mailboxes.id, role: mailboxMembers.role })
+      .from(mailboxes)
+      .innerJoin(mailboxMembers, this.#memberOf(mailboxes.id))
+      .orderBy(asc(mailboxes.address), asc(mailboxes.id))
+  }
 
-    const rows = await this.#db
+  async listMailboxes(): Promise<MailboxSummary[]> {
+    const m = alias(messages, 'm')
+    const has = (folder: ThreadFolder) =>
+      sql<number>`max(${sql.raw(messageInFolderSql[folder])})`.as(`has_${folder}`)
+    const conversations = this.#db
       .select({
-        activeCount,
+        all: has('all'),
+        archive: has('archive'),
+        inbox: has('inbox'),
+        mailboxId: m.mailboxId,
+        sent: has('sent'),
+        spam: has('spam'),
+        starred: has('starred'),
+        trash: has('trash'),
+        unread:
+          sql<number>`sum(${sql.raw(messageInFolderSql.inbox)} AND m.direction = 'inbound' AND m.read_at IS NULL)`.as(
+            'unread',
+          ),
+      })
+      .from(m)
+      .where(
+        inArray(
+          m.mailboxId,
+          this.#db
+            .select({ id: mailboxMembers.mailboxId })
+            .from(mailboxMembers)
+            .where(this.#memberOf(mailboxMembers.mailboxId)),
+        ),
+      )
+      .groupBy(m.mailboxId, m.threadId)
+      .as('conversations')
+    const total = (value: SQL | SQL.Aliased) =>
+      sql<number>`coalesce(sum(${value}), 0)`.mapWith(Number)
+
+    return this.#db
+      .select({
+        activeCount: total(conversations.all),
         address: mailboxes.address,
-        archiveCount,
+        archiveCount: total(sql`${conversations.archive} AND NOT ${conversations.inbox}`),
         createdAt: mailboxes.createdAt,
         forwardTo: mailboxes.forwardTo,
         forwardHtml: mailboxes.forwardHtml,
@@ -247,52 +281,21 @@ export class MailboxScopedRepository {
         whitelisted: mailboxes.whitelisted,
         blocked: this.#blockedMailbox(),
         id: mailboxes.id,
-        inboxCount,
-        starredCount,
-        spamCount,
-        trashCount,
+        inboxCount: total(conversations.inbox),
+        starredCount: total(conversations.starred),
+        spamCount: total(conversations.spam),
+        trashCount: total(conversations.trash),
         role: mailboxMembers.role,
         senderAlias: mailboxes.senderAlias,
-        sentCount,
-        unreadCount,
+        sentCount: total(conversations.sent),
+        unreadCount: total(conversations.unread),
         updatedAt: mailboxes.updatedAt,
       })
       .from(mailboxes)
-      .innerJoin(
-        mailboxMembers,
-        and(
-          eq(mailboxMembers.mailboxId, mailboxes.id),
-          eq(mailboxMembers.userId, this.#actorUserId),
-          sql`EXISTS (SELECT 1 FROM json_each(${this.#scope}) scope WHERE scope.type = 'null' OR scope.value = ${mailboxMembers.mailboxId})`,
-        ),
-      )
-      .leftJoin(threads, eq(threads.mailboxId, mailboxes.id))
-      .groupBy(
-        mailboxes.id,
-        mailboxes.address,
-        mailboxes.senderAlias,
-        mailboxes.forwardTo,
-        mailboxes.forwardHtml,
-        mailboxes.forwardSent,
-        mailboxes.renderHtml,
-        mailboxes.whitelisted,
-        mailboxes.createdAt,
-        mailboxes.updatedAt,
-        mailboxMembers.role,
-      )
+      .innerJoin(mailboxMembers, this.#memberOf(mailboxes.id))
+      .leftJoin(conversations, eq(conversations.mailboxId, mailboxes.id))
+      .groupBy(mailboxes.id, mailboxMembers.role)
       .orderBy(asc(mailboxes.address), asc(mailboxes.id))
-
-    return rows.map((row) => ({
-      ...row,
-      activeCount: Number(row.activeCount),
-      archiveCount: Number(row.archiveCount),
-      inboxCount: Number(row.inboxCount),
-      starredCount: Number(row.starredCount),
-      spamCount: Number(row.spamCount),
-      trashCount: Number(row.trashCount),
-      sentCount: Number(row.sentCount),
-      unreadCount: Number(row.unreadCount),
-    }))
   }
 
   async listThreads(input: ListThreadsInput = {}): Promise<ThreadPage> {
@@ -320,10 +323,9 @@ export class MailboxScopedRepository {
   async searchThreads(input: SearchThreadsInput): Promise<ThreadPage> {
     const limit = clampThreadPageSize(input.limit)
     const normalizedQuery = normalizeFtsQuery(input.query)
-    const values: (number | string | null)[] = [this.#actorUserId, this.#scope, normalizedQuery]
+    const values: (number | string | null)[] = [normalizedQuery, this.#actorUserId, this.#scope]
     const clauses = [
       "mm.user_id = ? AND EXISTS (SELECT 1 FROM json_each(?) scope WHERE scope.type = 'null' OR scope.value = mm.mailbox_id)",
-      'EXISTS (SELECT 1 FROM message_search WHERE message_search.thread_id = t.id AND message_search.mailbox_id = t.mailbox_id AND message_search MATCH ?)',
     ]
 
     if (input.mailboxId === 'other') {
@@ -347,8 +349,12 @@ export class MailboxScopedRepository {
 
     values.push(limit + 1)
     const statement = this.#binding.prepare(`
+      WITH matches AS MATERIALIZED (
+        SELECT DISTINCT thread_id, mailbox_id FROM message_search WHERE message_search MATCH ?
+      )
       SELECT t.id, t.last_message_at AS lastMessageAt
-      FROM threads AS t
+      FROM matches
+      CROSS JOIN threads AS t ON t.id = matches.thread_id AND t.mailbox_id = matches.mailbox_id
       INNER JOIN mailbox_members AS mm ON mm.mailbox_id = t.mailbox_id
       WHERE ${clauses.join(' AND ')}
       ORDER BY t.last_message_at DESC, t.id DESC
@@ -889,6 +895,14 @@ export class MailboxScopedRepository {
     return changed(result)
   }
 
+  #memberOf(mailboxId: AnySQLiteColumn): SQL | undefined {
+    return and(
+      eq(mailboxMembers.mailboxId, mailboxId),
+      eq(mailboxMembers.userId, this.#actorUserId),
+      sql`EXISTS (SELECT 1 FROM json_each(${this.#scope}) scope WHERE scope.type = 'null' OR scope.value = ${mailboxMembers.mailboxId})`,
+    )
+  }
+
   #blockedMailbox(): SQL<boolean> {
     return sql<boolean>`EXISTS (SELECT 1 FROM spam_rules sr WHERE sr.user_id = ${this.#actorUserId} AND sr.kind = 'recipient' AND sr.value = ${mailboxes.address})`.mapWith(
       Boolean,
@@ -912,16 +926,23 @@ export class MailboxScopedRepository {
     }
     if (input.cursor !== undefined) {
       const cursor = decodeThreadCursor(input.cursor)
-      const afterCursor = or(
-        lt(threads.lastMessageAt, cursor.lastMessageAt),
-        and(eq(threads.lastMessageAt, cursor.lastMessageAt), lt(threads.id, cursor.id)),
+      predicates.push(
+        sql`(${threads.lastMessageAt}, ${threads.id}) < (${cursor.lastMessageAt}, ${cursor.id})`,
       )
-      if (afterCursor !== undefined) {
-        predicates.push(afterCursor)
-      }
     }
     return predicates
   }
+}
+
+const normalMessageSql = 'm.spam_at IS NULL AND m.trashed_at IS NULL'
+const messageInFolderSql: Record<ThreadFolder, string> = {
+  inbox: `${normalMessageSql} AND m.inbox = 1`,
+  all: normalMessageSql,
+  archive: `${normalMessageSql} AND m.inbox = 0`,
+  sent: `${normalMessageSql} AND m.direction = 'outbound' AND m.send_state = 'sent'`,
+  starred: `${normalMessageSql} AND m.starred_at IS NOT NULL`,
+  spam: 'm.spam_at IS NOT NULL AND m.trashed_at IS NULL',
+  trash: 'm.trashed_at IS NOT NULL',
 }
 
 const attachmentCountProjection = sql<number>`(
@@ -1066,17 +1087,7 @@ function parseThreadTags(value: string): ThreadTagSummary[] {
 }
 
 function folderSql(folder: ThreadFolder, table: 't' | 'threads'): string {
-  const normal = 'm.spam_at IS NULL AND m.trashed_at IS NULL'
-  const condition = {
-    inbox: `${normal} AND m.inbox = 1`,
-    all: normal,
-    archive: `${normal} AND m.inbox = 0`,
-    sent: `${normal} AND m.direction = 'outbound' AND m.send_state = 'sent'`,
-    starred: `${normal} AND m.starred_at IS NOT NULL`,
-    spam: 'm.spam_at IS NOT NULL AND m.trashed_at IS NULL',
-    trash: 'm.trashed_at IS NOT NULL',
-  }[folder]
-  const matches = `EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ${table}.id AND m.mailbox_id = ${table}.mailbox_id AND ${condition})`
+  const matches = `EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ${table}.id AND m.mailbox_id = ${table}.mailbox_id AND ${messageInFolderSql[folder]})`
   return folder === 'archive' ? `${matches} AND NOT (${folderSql('inbox', table)})` : matches
 }
 

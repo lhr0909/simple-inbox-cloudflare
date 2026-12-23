@@ -171,7 +171,7 @@ export async function principalForActor(
   actor: AuthenticatedActor,
   inbox: InboxRepositoryPort,
 ): Promise<Principal> {
-  const mailboxes = await inbox.listMailboxes()
+  const mailboxes = await inbox.listMailboxAccess()
   return {
     email: actor.email as Principal['email'],
     mailboxes: mailboxes.map((mailbox) => ({

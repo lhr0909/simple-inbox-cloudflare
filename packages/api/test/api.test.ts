@@ -974,6 +974,9 @@ function createFixture(
         ? undefined
         : ((options.threadDetail ?? threadDetail) as never),
     ),
+    listMailboxAccess: vi.fn(async () => [
+      { address: mailbox.address, id: mailbox.id, role: mailbox.role },
+    ]),
     listMailboxes: vi.fn(async () => [
       { ...mailbox, forwardTo, senderAlias, forwardHtml, forwardSent, renderHtml },
     ]),

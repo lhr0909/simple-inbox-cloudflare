@@ -29,7 +29,7 @@ import {
   parseReplyAlias,
   type SubjectThreadCandidate,
 } from '@cloudflare-inbox/mail-core'
-import { and, asc, desc, eq, gte, isNull, lte, or, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gte, isNull, lte, or, isNotNull } from 'drizzle-orm'
 
 import type {
   MailStore,
@@ -132,7 +132,8 @@ export class D1MailStore implements MailStore {
       .where(
         and(
           eq(messages.mailboxId, input.mailboxId),
-          eq(messages.direction, input.direction),
+          // SQLite uses the outbound-only index only when the direction is a literal.
+          eq(messages.direction, input.direction).inlineParams(),
           eq(messages.rawSha256, input.rawSha256),
         ),
       )
@@ -157,12 +158,10 @@ export class D1MailStore implements MailStore {
         .select({ threadId: messages.threadId })
         .from(messages)
         .where(
-          and(
-            eq(messages.mailboxId, mailboxId),
-            or(
-              eq(messages.internetMessageId, messageId),
-              eq(messages.providerMessageId, messageId),
-            ),
+          // SQLite uses an index for each side only when each side names the mailbox.
+          or(
+            and(eq(messages.mailboxId, mailboxId), eq(messages.internetMessageId, messageId)),
+            and(eq(messages.mailboxId, mailboxId), eq(messages.providerMessageId, messageId)),
           ),
         )
         .orderBy(asc(messages.sentAt), asc(messages.id))
@@ -314,12 +313,17 @@ export class D1MailStore implements MailStore {
           isNull(messages.forwardAttemptedAt),
           isNull(messages.spamAt),
           isNull(messages.trashedAt),
-          inArray(
-            messages.mailboxId,
+          exists(
             this.#db
               .select({ id: mailboxes.id })
               .from(mailboxes)
-              .where(and(eq(mailboxes.whitelisted, true), isNotNull(mailboxes.forwardTo))),
+              .where(
+                and(
+                  eq(mailboxes.id, messages.mailboxId),
+                  eq(mailboxes.whitelisted, true),
+                  isNotNull(mailboxes.forwardTo),
+                ),
+              ),
           ),
         ),
       )

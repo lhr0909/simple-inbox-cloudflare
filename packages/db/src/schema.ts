@@ -312,6 +312,18 @@ export const threads = sqliteTable(
       desc(table.id),
     ),
     mailboxIdentity: uniqueIndex('threads_id_mailbox_uidx').on(table.id, table.mailboxId),
+    mailboxOrder: index('threads_mailbox_order_idx').on(
+      table.mailboxId,
+      desc(table.lastMessageAt),
+      desc(table.id),
+    ),
+    // The subject comes first: with the mailbox first, listings across mailboxes lose the index above.
+    subjectOrder: index('threads_subject_mailbox_order_idx').on(
+      table.normalizedSubject,
+      table.mailboxId,
+      desc(table.lastMessageAt),
+      table.id,
+    ),
     mailboxUnreadOrder: index('threads_mailbox_unread_order_idx').on(
       table.mailboxId,
       table.unreadCount,
@@ -422,6 +434,13 @@ export const messages = sqliteTable(
       .onDelete('cascade')
       .onUpdate('cascade'),
     mailboxThreadLookup: index('messages_mailbox_thread_idx').on(table.mailboxId, table.threadId),
+    // The mailbox comes second: with it first, SQLite prefers these to messages_mailbox_thread_idx.
+    outboundRawLookup: index('messages_outbound_raw_idx')
+      .on(table.rawSha256, table.mailboxId)
+      .where(sql`${table.direction} = 'outbound'`),
+    providerMessageLookup: index('messages_provider_message_idx')
+      .on(table.providerMessageId, table.mailboxId)
+      .where(sql`${table.providerMessageId} IS NOT NULL`),
     normalizedFrom: check(
       'messages_from_address_normalized_check',
       sql`${table.fromAddress} = lower(trim(${table.fromAddress})) AND length(${table.fromAddress}) BETWEEN 3 AND 320`,

@@ -13,6 +13,7 @@ import {
   insertUser,
   NOW,
   SHA_A,
+  SHA_B,
 } from './support/fixtures'
 import { TestD1Database } from './support/d1'
 
@@ -206,6 +207,36 @@ describe('MailProjectionRepository', () => {
     expect(testDb.sqlite.prepare('SELECT count(*) AS count FROM messages').get()).toEqual({
       count: 1,
     })
+  })
+
+  it('reopens a waiting conversation and its search entries when an answer arrives', async () => {
+    const testDb = setup()
+    const projection = new MailProjectionRepository(testDb.asD1())
+    await projection.insertInboundProjection({ projection: messageProjection('message_first') })
+    testDb.sqlite
+      .prepare("UPDATE threads SET workflow_state = 'waiting', archived_at = ?")
+      .run(NOW + 1)
+
+    const answer = messageProjection('message_answer')
+    answer.message = {
+      ...answer.message,
+      ingestDigest: SHA_B,
+      internetMessageId: '<message_answer@example.test>',
+    }
+    await projection.insertInboundProjection({ projection: answer })
+
+    expect(testDb.sqlite.prepare('SELECT workflow_state, archived_at FROM threads').get()).toEqual({
+      archived_at: null,
+      workflow_state: 'needs_reply',
+    })
+    expect(
+      testDb.sqlite
+        .prepare('SELECT message_id, workflow_state FROM message_search ORDER BY message_id')
+        .all(),
+    ).toEqual([
+      { message_id: 'message_answer', workflow_state: 'needs_reply' },
+      { message_id: 'message_first', workflow_state: 'needs_reply' },
+    ])
   })
 
   it('atomically projects an outbound result, preserves unread messages, and finalizes its claimed send', async () => {

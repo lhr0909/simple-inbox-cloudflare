@@ -10,7 +10,8 @@
     "./cursor": "./src/cursor.ts",
     "./repositories": "./src/repositories/index.ts",
     "./schema": "./src/schema.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./testing-d1": "./src/testing-d1.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
