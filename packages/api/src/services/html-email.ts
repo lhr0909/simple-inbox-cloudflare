@@ -7,6 +7,7 @@ import { ApiFault } from '../http'
 
 const MAX_PREVIEW_BYTES = 4_000_000
 const RASTER_IMAGE = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/u
+const SANITIZER_REWRITTEN_CDATA = '<!&#91;CDATA['
 const IMAGE_DATA = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,[a-zA-Z0-9+/=\s]+$/u
 
 /** Defense in depth: sanitized markup is still rendered only inside an opaque-origin sandbox. */
@@ -107,7 +108,7 @@ export function renderEmailDocument(html: string, attachments: Attachment[]): st
         return { tagName: 'img', attribs: { ...rest, ...(src ? { src } : {}) } }
       },
     },
-  })
+  }).replaceAll(SANITIZER_REWRITTEN_CDATA, '<![CDATA[')
   // Keep the document's body/root styling and head CSS. Low-specificity defaults
   // precede sender styles, so presentation attributes and newsletter rules can win.
   const defaults = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><style>${EMAIL_PREVIEW_CSS}</style>`

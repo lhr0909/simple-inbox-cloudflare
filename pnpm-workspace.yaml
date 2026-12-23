@@ -39,7 +39,7 @@ catalog:
   playwright: 1.59.1
   parse5: 8.1.1
   postal-mime: 2.7.5
-  sanitize-html: 2.18.1
+  sanitize-html: 2.18.2
   '@types/sanitize-html': 2.16.1
   react: 19.2.8
   react-dom: 19.2.8
