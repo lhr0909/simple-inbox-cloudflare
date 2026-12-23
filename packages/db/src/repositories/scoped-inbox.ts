@@ -1128,7 +1128,7 @@ const messageInFolderSql: Record<ThreadFolder, string> = {
   inbox: `${normalMessageSql} AND m.inbox = 1`,
   all: normalMessageSql,
   archive: `${normalMessageSql} AND m.inbox = 0 AND m.low_priority_at IS NULL`,
-  low_priority: `${normalMessageSql} AND m.low_priority_at IS NOT NULL`,
+  low_priority: `${normalMessageSql} AND m.inbox = 0 AND m.low_priority_at IS NOT NULL`,
   sent: `${normalMessageSql} AND m.direction = 'outbound' AND m.send_state = 'sent'`,
   starred: `${normalMessageSql} AND m.starred_at IS NOT NULL`,
   spam: 'm.spam_at IS NOT NULL AND m.trashed_at IS NULL',

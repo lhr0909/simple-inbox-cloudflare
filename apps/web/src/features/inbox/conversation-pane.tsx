@@ -391,7 +391,7 @@ function MessageCard({
                       ? 'Sorted as spam'
                       : 'Marked as spam'}
             </p>
-          ) : message.lowPriorityAt !== null ? (
+          ) : message.lowPriorityAt !== null && !message.inbox ? (
             <p className="border-t bg-muted px-4 py-2 text-xs">Low priority</p>
           ) : null}
           {message.trashedAt !== null ? (

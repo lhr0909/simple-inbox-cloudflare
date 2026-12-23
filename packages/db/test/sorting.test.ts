@@ -301,6 +301,13 @@ describe('corrections by the owner', () => {
   })
 })
 
+it('shows mail that an older Worker moved to the Inbox in the Inbox only', async () => {
+  const { db, inbox } = installation()
+  await project(db, 'mail', { lowPriorityAt: NOW }, answered('low_priority', 'hide'))
+  db.sqlite.exec('UPDATE messages SET inbox = 1')
+  expect(await folders(inbox)).toEqual(['all', 'inbox'])
+})
+
 describe('a blocking rule that arrives before the forward', () => {
   it('turns the label into Spam by rule, and only while the forward is pending', async () => {
     const { db, sorting } = installation()
