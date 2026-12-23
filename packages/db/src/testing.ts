@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm'
+
 import { createInboxDatabase } from './database'
 import { apiTokens, mailboxMembers, mailboxes, magicLinks, users } from './schema'
 
@@ -129,6 +131,17 @@ export async function seedSyntheticInbox(
       )
       .onConflictDoNothing()
   }
+}
+
+export async function removeSyntheticMailbox(
+  binding: D1Database,
+  mailboxId: string,
+  removed: 'mailbox' | 'memberships',
+): Promise<void> {
+  const db = createInboxDatabase(binding)
+  await (removed === 'mailbox'
+    ? db.delete(mailboxes).where(eq(mailboxes.id, mailboxId))
+    : db.delete(mailboxMembers).where(eq(mailboxMembers.mailboxId, mailboxId)))
 }
 
 function validateSeed(input: SyntheticInboxSeed): void {

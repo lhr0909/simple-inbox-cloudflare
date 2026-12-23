@@ -6,6 +6,7 @@ import {
   injectSyntheticInbound,
   migrateAndSeedHarness,
   startInboxTestHarness,
+  storeHarnessApiToken,
   type InboxTestHarness,
 } from '@cloudflare-inbox/test-harness'
 
@@ -115,4 +116,28 @@ test('creates, copies and revokes inbox-scoped tokens without redisplaying their
     true,
   )
   expect(errors).toEqual([])
+})
+
+test('revokes a stored token whose identifier needs URL encoding', async ({
+  page,
+  inboxHarness,
+}) => {
+  const id = 'team/agent 1?scope=all#main%2F100%'
+  await storeHarnessApiToken(inboxHarness, { id, name: 'Team agent' })
+  await storeHarnessApiToken(inboxHarness, { id: 'agent-1', name: 'Neighbour' })
+  await page.goto(`/auth/verify?token=${TEST_MAGIC_TOKEN}`)
+  await expect(page).toHaveURL((url) => url.pathname === '/inbox')
+  await expect(page.getByTestId('thread-list').locator('time').first()).not.toHaveText(
+    /^\d{4}-\d{2}-\d{2}$/,
+  )
+  await page.getByRole('button', { name: 'General settings', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'General settings', exact: true })
+  await dialog.getByRole('tab', { name: 'API tokens', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Revoke Team agent', exact: true }).click()
+  await expect(dialog.getByText('Team agent · Revoked', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Revoke Neighbour', exact: true })).toBeVisible()
+  const { tokens } = (await (await page.request.get('/api/v1/auth/api-tokens')).json()) as {
+    tokens: { id: string; revokedAt: string | null }[]
+  }
+  expect(tokens.filter((token) => token.revokedAt !== null).map((token) => token.id)).toEqual([id])
 })
