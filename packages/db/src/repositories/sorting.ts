@@ -90,7 +90,7 @@ export class SortingRepository {
           SET label = 'spam', decided_by = 'rule', tier = 'hide', support_probability = NULL,
             worth_reading_probability = NULL, low_priority_probability = NULL,
             spam_probability = NULL
-          WHERE message_id = ? AND EXISTS (
+          WHERE message_id = ? AND version_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM messages
             WHERE messages.id = message_labels.message_id
               AND messages.forward_state = 'pending' AND messages.forward_attempted_at IS NULL

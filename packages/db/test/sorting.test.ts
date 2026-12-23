@@ -327,6 +327,113 @@ describe('a blocking rule that arrives before the forward', () => {
   })
 })
 
+describe('each statement that changes a label, on each kind of stored row', () => {
+  const automatic = answered('spam', 'hide', { spam: 0.9, support: 0.07, worth_reading: 0.03 })
+  const failed: SortingResult = {
+    durationMs: 3_000,
+    failure: 'timeout',
+    kind: 'failed',
+    versionId: 1,
+  }
+  const bySpamRule = ['spam', 'rule', 'hide', 1]
+  const unlabelled = [null, null, null]
+  const kinds = {
+    'no row': { sorting: undefined, owner: null, stored: null, late: null, back: 'worth_reading' },
+    'an automatic label': {
+      sorting: automatic,
+      owner: null,
+      stored: ['spam', 'gemini', 'hide', 1, null],
+      late: [...bySpamRule, null],
+      back: 'support',
+    },
+    'a failure only': {
+      sorting: failed,
+      owner: null,
+      stored: [...unlabelled, 1, 'timeout'],
+      late: [...bySpamRule, 'timeout'],
+      back: 'worth_reading',
+    },
+    'an owner label only': {
+      sorting: undefined,
+      owner: 'spam',
+      stored: [...unlabelled, null, null],
+      late: [...unlabelled, null, null],
+      back: 'worth_reading',
+    },
+    'an automatic and an owner label': {
+      sorting: automatic,
+      owner: 'spam',
+      stored: ['spam', 'gemini', 'hide', 1, null],
+      late: [...bySpamRule, null],
+      back: 'support',
+    },
+    'a failure and an owner label': {
+      sorting: failed,
+      owner: 'spam',
+      stored: [...unlabelled, 1, 'timeout'],
+      late: [...bySpamRule, 'timeout'],
+      back: 'worth_reading',
+    },
+  } as const
+
+  async function stored(kind: keyof typeof kinds) {
+    const { owner, sorting: result } = kinds[kind]
+    const setup = installation()
+    const hidden = { forwardState: 'pending', spamAt: NOW, spamReason: 'manual' } as const
+    await project(setup.db, 'mail', hidden, result)
+    if (owner !== null) {
+      await setup.inbox.patchMessageState('thread', { location: 'spam' }, NOW, 'owner')
+    }
+    const row = () => {
+      const [label] = labelRows(setup.db)
+      if (label === undefined) return null
+      const { decided_by, failure, label: value, owner_label, tier, version_id } = label
+      return { automatic: [value, decided_by, tier, version_id, failure], owner: owner_label }
+    }
+    return { ...setup, row }
+  }
+
+  describe.each(Object.keys(kinds) as (keyof typeof kinds)[])('%s', (kind) => {
+    const { back, late, owner, stored: before } = kinds[kind]
+    const automaticPart = before ?? [...unlabelled, null, null]
+
+    it('is stored as expected', async () => {
+      const { row } = await stored(kind)
+      expect(row()).toEqual(before === null ? null : { automatic: before, owner })
+    })
+
+    it('is left alone when the same message is stored again', async () => {
+      const { db, row } = await stored(kind)
+      const unchanged = row()
+      await expect(project(db, 'mail', {}, automatic)).rejects.toThrow(
+        'UNIQUE constraint failed: messages.',
+      )
+      expect(row()).toEqual(unchanged)
+    })
+
+    it('survives a blocking rule that arrives before the forward', async () => {
+      const { db, row, sorting } = await stored(kind)
+      await sorting.markPendingForwardAsSpam('mail', 'blacklist_sender', NOW + 1)
+      expect(row()).toEqual(late === null ? null : { automatic: late, owner })
+      expect(
+        db.sqlite.prepare('SELECT spam_reason, inbox, forward_state FROM messages').get(),
+      ).toEqual({ forward_state: 'not_applicable', inbox: 0, spam_reason: 'blacklist_sender' })
+    })
+
+    it('takes Spam by the owner', async () => {
+      const { inbox, row } = await stored(kind)
+      await inbox.patchMessageState('thread', { location: 'spam' }, NOW + 1, 'owner')
+      expect(row()).toEqual({ automatic: automaticPart, owner: 'spam' })
+    })
+
+    it.each(['not_spam', 'inbox'] as const)('takes %s by the owner', async (location) => {
+      const { inbox, row } = await stored(kind)
+      await inbox.patchMessageState('thread', { location }, NOW + 1, 'owner')
+      expect(row()).toEqual({ automatic: automaticPart, owner: back })
+    })
+  })
+})
+
 describe('check queue', () => {
   const HOUR = 60 * 60 * 1_000
   const DAY = 24 * HOUR

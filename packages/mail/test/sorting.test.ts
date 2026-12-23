@@ -7,6 +7,7 @@ import {
 import {
   AuthRepository,
   createInboxDatabase,
+  MailboxScopedRepository,
   mailboxes,
   messageLabels,
   messages,
@@ -161,6 +162,7 @@ async function installation(
     forwarded: () => runtime.sent.map(({ subject }) => subject),
     ownerWrites,
     stored,
+    webmail: new MailboxScopedRepository(binding, { userId }),
   }
 }
 
@@ -200,6 +202,37 @@ describe.each(['off', 'no settings row'] as const)('sorting with %s', (mode) => 
       inbox: false,
       spamReason: 'blacklist_sender',
     })
+  })
+
+  it('ends a pending forward as spam after the owner marked the email and blocked its sender', async () => {
+    const inbox = await installation({
+      mode,
+      store: (store) =>
+        vi
+          .spyOn(store, 'findLatestOwnerForward')
+          .mockRejectedValueOnce(new Error('synthetic D1 failure')),
+    })
+    await expect(inbox.deliver({ id: 'mail' })).rejects.toThrow('synthetic D1 failure')
+    const { message } = await inbox.stored('mail')
+    expect(message.forwardState).toBe('pending')
+    await inbox.block('sam@sender.example.test')
+    await inbox.webmail.patchMessageState(message.threadId, { location: 'spam' }, NOW + 1, 'owner')
+    const { label } = await inbox.stored('mail')
+    expect(label).toMatchObject({ label: null, ownerLabel: 'spam', versionId: null })
+
+    expect((await inbox.deliver({ id: 'mail' })).kind).toBe('duplicate')
+
+    expect(await inbox.stored('mail')).toEqual({
+      label,
+      message: expect.objectContaining({
+        forwardState: 'not_applicable',
+        inbox: false,
+        spamAt: NOW,
+        spamReason: 'blacklist_sender',
+      }),
+    })
+    expect(inbox.forwarded()).toEqual([])
+    expect(inbox.fetch).not.toHaveBeenCalled()
   })
 
   it('stores the message row that the version without sorting stored', async () => {
