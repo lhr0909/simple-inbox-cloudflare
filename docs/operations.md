@@ -541,11 +541,13 @@ DNS change, or resource is required. Deploy with the normal upgrade command, in 
 `vp run deploy` runs these steps and stops at the first one that fails:
 
 1. It builds the new Worker.
-2. It applies the pending D1 migrations, including 0009.
+2. It applies the pending D1 migrations: 0009, then 0010.
 3. It uploads the new Worker.
 
 The old Worker keeps serving until the upload finishes. It works on the new schema: it ignores the new
-table and columns, and existing tokens can still read, upload, and send.
+table and columns, and existing tokens can still read, upload, and send. Migration 0010 only adds
+indexes. See [Row-read indexes upgrade](#row-read-indexes-upgrade) for the rows that it reads and
+writes.
 
 ### Before you deploy
 
@@ -561,7 +563,7 @@ table and columns, and existing tokens can still read, upload, and send.
    vp exec wrangler d1 time-travel info DB --config wrangler.jsonc
    ```
 
-3. Check that the list of pending migrations contains 0009:
+3. Check that the list of pending migrations contains 0009 and 0010:
 
    ```sh
    vp exec wrangler d1 migrations list DB --remote --config wrangler.jsonc
@@ -578,9 +580,8 @@ uploads the new Worker onto the old schema. On that schema, API tokens and uploa
 ### Staged release
 
 You can also upload the new version with 0% of the traffic and switch the traffic later. Run the
-`migrations list` command before the switch. No migration may be pending. If a later migration failed,
-0009 can already be applied. Keep the agents paused until after the switch, then check that the new
-version has 100% of the traffic.
+`migrations list` command before the switch. No migration may be pending. If 0010 failed, 0009 is
+already applied. Keep the agents paused until after the switch, then check that the new version has 100% of the traffic.
 
 ### After you deploy
 
@@ -608,9 +609,10 @@ old Worker have no token, also when they were uploaded after the migration.
 
 ### Roll back the Worker
 
-A Worker rollback does not undo 0009, and it does not need to. The migration only adds a table and two
-columns. But the old Worker also ignores the inbox selection of a token. **On the old Worker, an active
-selected-inbox token reaches every inbox of its owner.**
+A Worker rollback does not undo 0009 or 0010, and it does not need to. Migration 0009 only adds a
+table and two columns, and 0010 only adds four indexes. The old Worker runs with the indexes, so leave
+them in place. But the old Worker also ignores the inbox selection of a token. **On the old Worker, an
+active selected-inbox token reaches every inbox of its owner.**
 
 1. Revoke all selected-inbox tokens in **General settings → API tokens**. If you cannot use that
    screen, run:
@@ -633,8 +635,8 @@ selected-inbox token reaches every inbox of its owner.**
 
 4. Run the `deployments status` command and check that the old version has 100% of the traffic.
 
-To return to the new Worker, run `vp run deploy`. It does not apply 0009 a second time. Revoked tokens
-stay revoked, so create new ones.
+To return to the new Worker, run `vp run deploy`. It does not apply 0009 or 0010 a second time. Revoked
+tokens stay revoked, so create new ones.
 
 A rollback also brings back the secret values of the old version. Wrangler asks you to confirm if a
 secret has changed since then. If `AUTH_TOKEN_PEPPER` has changed, sessions and API tokens from before
@@ -648,12 +650,17 @@ than 30 days.
 The deployment stops before the upload, and the old Worker keeps serving. Wrangler rolls back the
 migration that failed and keeps the earlier ones.
 
-1. Run the `migrations list` command. If the list contains 0009, no part of 0009 is applied.
+1. Run the `migrations list` command:
+   - If the list contains 0009 and 0010, no part of either is applied.
+   - If the list contains only 0010, 0009 is applied and none of the four indexes exist. The old Worker
+     works in this state. The new Worker also gives correct results in this state, but it reads more
+     rows.
 2. Correct a login, permission, or connection error, then run `vp run deploy` again.
-3. If the SQL itself fails, stop there. Do not edit 0009 and do not run its statements by hand. Keep the
-   old Worker and report the error.
+3. If the SQL itself fails, stop there. Do not edit a migration and do not run its statements by
+   hand. Keep the old Worker and report the error.
 
-If only the upload fails, 0009 is applied and the old Worker still serves. Run `vp run deploy` again.
+If only the upload fails, both migrations are applied and the old Worker still serves. Run
+`vp run deploy` again.
 
 ### Restore the database with Time Travel
 
@@ -731,10 +738,21 @@ capabilities independent of API-token grants and revocation.
 
 ## Row-read indexes upgrade
 
-Migration `0010_row_read_indexes.sql` adds four indexes and changes no data. It follows 0009, and it
-reads each conversation and message a few times while it builds the indexes. The Worker returns the
-same results with or without the indexes, so the previous Worker can run after the migration.
+Migration `0010_row_read_indexes.sql` adds four indexes and changes no data. Every Worker returns the
+same results with or without them, and the old Worker needs no change.
 
-To remove the indexes, deploy the previous Worker first, then drop `threads_mailbox_order_idx`,
-`threads_subject_mailbox_order_idx`, `messages_provider_message_idx`, and `messages_outbound_raw_idx`. No mail is lost. Wrangler still records 0010 as applied, so create
-the indexes again by hand before you return to this version.
+Building the indexes reads and writes these rows once:
+
+| Rows    | Expected                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------- |
+| Read    | 4 for each conversation, 2 for each message, and 1 more for each new index entry of a message |
+| Written | 2 for each conversation, and 1 for each new index entry of a message                          |
+
+A message has one new index entry if it is outbound, and one if it has a provider Message-ID. So the
+migration reads at most 4 rows for each message and each conversation, and writes at most 2. On local
+D1, 4,000 conversations with 12,000 messages took 56,570 rows read and 24,004 written.
+
+You can drop the indexes without losing mail: `threads_mailbox_order_idx`,
+`threads_subject_mailbox_order_idx`, `messages_provider_message_idx`, and `messages_outbound_raw_idx`.
+Do this only if they cause a problem, because every mailbox poll and inbound email then reads more rows
+again. Wrangler still records 0010 as applied, so you must create them again by hand.
