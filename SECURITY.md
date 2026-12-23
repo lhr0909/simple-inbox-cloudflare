@@ -106,8 +106,32 @@ Treat all email content and metadata as hostile and sensitive:
   this. Full-HTML forwarding is independent and delegates display protection to the recipient's client.
 - Use opaque reply aliases that reveal neither a destination address nor database identifier.
 
-The application performs no AI inference and sends no mailbox content, MIME, metadata, or
-attachments to an AI service.
+### Mail sorting and Google
+
+Mail sorting is off by default. While it is off, the application sends no mailbox content, MIME,
+metadata, or attachments to an AI service.
+
+When sorting is on or set to watch only, the Worker sends a request to Google's Gemini API for each new
+email that no blocking rule, sender rule, or conversation decides. The request contains:
+
+- the receiving address and the line that you wrote about its product;
+- the name and address of the sender, and the reply-to addresses;
+- the subject, the names of the attachments, and the first 8,000 characters of the text.
+
+The request never contains the contents of attachments or the raw email. The Worker calls one fixed
+Google address, does not follow redirects, and tries once for at most 3 seconds. Logs hold codes, IDs,
+and times, and no part of the email or its label.
+
+`GEMINI_API_KEY` is an optional Worker secret. Only the mail module receives it. No API route can read
+it, turn sorting on, or change what is sent.
+
+Use a key from a paid Gemini project. Under [Google's terms](https://aistudio.google.com/docs/terms),
+Google does not use paid requests to improve its products. Google keeps requests for 55 days
+[to check for abuse](https://aistudio.google.com/docs/usage-policies).
+
+A sender can write text that tries to change its own label. The request marks the email as untrusted
+and keeps it in one JSON string, but a wrong label is still possible. A label only moves an email to a
+folder and holds back its forward. It never deletes mail.
 
 ## Operational safeguards
 

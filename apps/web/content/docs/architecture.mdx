@@ -59,7 +59,8 @@ responses use no-store caching, and object keys never appear in browser DTOs.
 ## Inbound and outbound mail
 
 Inbound `email()` processing persists the canonical raw message in R2, projects bounded searchable
-content into D1, associates or creates a thread, and then optionally forwards to the owner. Durable
+content into D1, associates or creates a thread, and then optionally forwards to the owner. If mail
+sorting is on, the message gets a label before it is stored. Durable
 capture precedes forwarding, so forwarding failure does not erase mail.
 
 Outbound operations reserve idempotency before invoking Email Sending. Provider interruption or an
@@ -92,7 +93,7 @@ New catch-all aliases are captured under **Other inbound** without forwarding. P
 an inbox from its conversation, or choose **+ New inbox…** in the mailbox dropdown. Turning off
 **Show as an inbox** hides the alias and disables forwarding without deleting mail.
 
-Inbox, Starred, Sent, All Mail, Spam, and Trash are views over message state. Sent retains a
+Inbox, Starred, Sent, All Mail, Low priority, Spam, and Trash are views over message state. Sent retains a
 conversation when someone replies. Opening any result shows the full thread in collapsible message
 cards. Archive removes inbox membership, while Trash supports restore. Read state changes only for
 expanded incoming messages. Reading a forwarded copy in another mail client does not sync back.
@@ -100,7 +101,22 @@ expanded incoming messages. Reading a forwarded copy in another mail client does
 General settings provides appearance preferences and explicit spam blacklists for inbound aliases, sender addresses, and sender domains
 (including subdomains). The Spam action asks whether to block a sender address or its entire domain
 before moving the conversation. Matching future mail is retained in Spam without forwarding. Not spam
-restores existing mail without removing the rule. Spam/Trash have no automatic expiration. No keyword or AI classifier is enabled.
+restores existing mail without removing the rule. Spam/Trash have no automatic expiration.
+
+## Mail sorting
+
+Mail sorting is off by default. While it is off, no classifier runs and no mail goes to an AI service.
+
+When it is on, each new email gets one label: Support, Worth reading, Low priority, or Spam. Blocking
+rules decide first, then sender rules, then conversations that you have written in. For each email that
+is left, the Worker asks Google's Gemini Decision 2 and waits at most 3 seconds. See
+[Security](/docs/security#mail-sorting-and-google) for what it sends.
+
+Gemini's answer hides an email only if Spam and Low priority together reach 90 percent. Hidden mail is
+not forwarded. Without an answer, the email arrives as it does with sorting off.
+
+**Move to Inbox** brings a Low priority email back. That move, **Spam**, and **Not spam** are kept as your
+label for the email.
 
 Mailbox settings beside the inbox selector contains sender identity, forwarding, alias visibility,
 and HTML preferences for the selected mailbox. General settings applies across inboxes.

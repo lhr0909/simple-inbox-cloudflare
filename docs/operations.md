@@ -465,12 +465,12 @@ These statements still read more as mail accumulates. The figures come from loca
 
 Automatic calls:
 
-- **First page of a mailbox poll.** An ordinary page of 50 reads about 2,150 rows. Each conversation
+- **First page of a mailbox poll.** An ordinary page of 50 reads about 1,530 rows. Each conversation
   that has only Spam or Trash and is newer than the last one shown adds about 5 rows. Each message in a
-  conversation on the page adds about 10. With 1,180 newer spam conversations, a page read 8,064 rows,
-  and one 240-message conversation raised that to 10,434.
+  conversation on the page adds about 7. With 1,180 newer spam conversations, a page read 7,430 rows,
+  and one 240-message conversation raised that to 9,105.
 - **Second page of a mailbox poll.** A client that follows the cursor on every poll pays for a second
-  page, about 2,150 rows.
+  page, about 1,530 rows.
 - **Mailbox list with folder counts.** It reads about two rows for each message in the caller's
   mailboxes: 7,820 rows for 3,900 messages, and 60,018 for 30,000.
 - **First answer to a conversation that you started.** It reads the search table once, one row for each
@@ -478,6 +478,8 @@ Automatic calls:
 - **Forwarding.** It reads about two rows for each message in the current conversation: 30 rows for 15
   messages, and 480 for 240.
 - **Spam check.** It reads all of the owner's blacklist rules for each email.
+- **Check queue.** It reads about 6 rows for each hidden email of the weeks since the start date, and about
+  4 for each email that it returns.
 
 Calls that a person starts:
 
@@ -757,3 +759,111 @@ You can drop the indexes without losing mail: `threads_mailbox_order_idx`,
 `threads_subject_mailbox_order_idx`, `messages_provider_message_idx`, and `messages_outbound_raw_idx`.
 Do this only if they cause a problem, because every mailbox poll and inbound email then reads more rows
 again. Wrangler still records 0010 as applied, so you must create them again by hand.
+
+## Mail sorting
+
+Mail sorting is off by default. While it is off, nothing goes to Google. [SECURITY.md](../SECURITY.md#mail-sorting-and-google)
+lists what the Worker sends when it is on.
+
+Migration `0011_mail_sorting.sql` adds three empty tables, one index, and the empty column
+`messages.low_priority_at`. It rebuilds no table and changes no stored row. The normal upgrade command
+applies it. Sorting stays off after the upgrade.
+
+`vp run sorting` manages the versions and the mode. It uses the local database. Add `--remote` to use the
+deployed one. Each command that writes reads the result back. You can safely repeat `use` and `mode`.
+
+### Turn sorting on
+
+1. Add the secret. Use a key from a paid Gemini project. This command deploys a new Worker version:
+
+   ```sh
+   vp exec wrangler secret put GEMINI_API_KEY --config wrangler.jsonc
+   ```
+
+2. Write the default document to a file outside the repository:
+
+   ```sh
+   pnpm --silent sorting default > ../sorting.json
+   ```
+
+3. Edit the file:
+   - `products`: one line about the product of each mailbox, such as
+     `{ "match": "support@example.test", "line": "Notewell, an iPhone app that turns audio recordings into text." }`.
+     `match` is an address or a whole domain. An address wins over a domain.
+   - `senderRules`: fixed labels, such as
+     `{ "kind": "domain", "value": "news.example.test", "label": "low_priority" }`. `kind` is `sender` or
+     `domain`. A domain includes its subdomains.
+4. Save the file as a version. The command refuses a product address that is not a mailbox, and it prints
+   the number of the version:
+
+   ```sh
+   vp run sorting save ../sorting.json --note "First version" --remote
+   ```
+
+5. Make that version the live one, then watch only. Labels are stored, and all mail arrives as before:
+
+   ```sh
+   vp run sorting use 1 --remote
+   vp run sorting mode watch --remote
+   ```
+
+6. Read the labels through [the API](../apps/web/content/docs/api.mdx#mail-sorting). When they are right, turn hiding on:
+
+   ```sh
+   vp run sorting mode on --remote
+   ```
+
+### Turn sorting off
+
+```sh
+vp run sorting mode off --remote
+```
+
+The next email is not sorted. Mail that is already hidden stays in Low priority or Spam, and labels stay. To
+remove the key too, run `vp exec wrangler secret delete GEMINI_API_KEY --config wrangler.jsonc`.
+
+### Go back a version
+
+A saved version never changes. List the versions, then switch to an older one:
+
+```sh
+vp run sorting status --remote
+vp run sorting use 1 --remote
+```
+
+New mail uses that version at once. Labels on stored mail do not change.
+
+### Failed calls
+
+A failed call never holds back an email. Structured logs contain `mail.sorting.failed` with a code, and
+`message_labels.failure` stores the same code for each email that needed a call:
+
+| Code                                                | Meaning                                                     |
+| --------------------------------------------------- | ----------------------------------------------------------- |
+| `timeout`                                           | No complete answer within 3 seconds                         |
+| `http_429`, `http_500`, and other `http_` codes     | Google answered with that status                            |
+| `network_error`, `invalid_answer`, `internal_error` | The call, the answer, or the check of a conversation failed |
+| `no_key`                                            | `GEMINI_API_KEY` is missing                                 |
+| `version_invalid`                                   | The Worker cannot read the live version                     |
+| `settings_unreadable`                               | The Worker cannot read the settings. Only in the logs       |
+
+### Check the model
+
+This command sends 36 made-up trick emails and 9 made-up customer emails to Google. It fails unless all 36
+are Spam and all 9 are Support. It reads `GEMINI_API_KEY` from the environment. Let your secret manager set
+it, so that the key is not in your shell history:
+
+```sh
+vp run sorting:check-model
+```
+
+### Roll back the Worker
+
+A Worker rollback does not undo 0011, and it does not need to. The older Worker does not sort mail and does
+not know the Low priority folder:
+
+- Mail that is hidden as Low priority is in All Mail and in Archive, and not in the Inbox.
+- Mail that sorting put in Spam stays in Spam.
+- Moves that you make there store no owner label.
+
+Turn sorting off before you roll back only if it must stay off after you return to the new Worker.
