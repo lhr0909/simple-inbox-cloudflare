@@ -80,6 +80,14 @@ export class D1MailStore implements MailStore {
     return SpamRuleRepository.forOwner(this.#binding, ownerEmail)
   }
 
+  async getLiveSorting() {
+    return this.#sorting.live()
+  }
+
+  async getConversationForSorting(mailboxId: string, threadId: string) {
+    return this.#sorting.conversation(mailboxId, threadId)
+  }
+
   async suppressForward(messageId: string, reason: string, now: number): Promise<void> {
     await this.#sorting.markPendingForwardAsSpam(messageId, reason, now)
   }

@@ -25,6 +25,7 @@ const JSON_BODY_LIMIT = 1 * 1_024 * 1_024
 
 const defaultDependencies: MailDependencies = {
   createStore: (binding) => new D1MailStore(binding),
+  fetch: (url, init) => fetch(url, init),
   generateAliasToken: createReplyAliasToken,
   generateId: createUuidV7,
   now: Date.now,

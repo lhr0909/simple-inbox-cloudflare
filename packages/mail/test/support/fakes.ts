@@ -42,6 +42,12 @@ export class FakeMailStore implements MailStore {
     return []
   }
   async suppressForward() {}
+  async getLiveSorting() {
+    return { mode: 'off' as const, version: null }
+  }
+  async getConversationForSorting() {
+    return { hasSupport: false, ownerHasWritten: false }
+  }
   readonly aliases = new Map<string, ReplyAliasRecord>()
   readonly events: string[]
   readonly mailboxAddresses = new Map<string, string>([[MAILBOX_ID, 'support@example.test']])
@@ -431,6 +437,7 @@ export function createDependencies(
   let counter = 20
   return {
     createStore: () => store,
+    fetch: () => Promise.reject(new Error('Unexpected request in a test.')),
     generateAliasToken: () => ALIAS_TOKEN,
     generateId: () => testUuid(counter++),
     now: () => NOW,

@@ -33,6 +33,7 @@ import type {
   ReplyContextMessage,
 } from '../types'
 import { putInboundRaw, readInboundRaw } from './raw-email'
+import { sortInboundEmail } from './sorting'
 
 const PARSE_FAILURE_CODE = 'mime_parse_failed'
 
@@ -177,13 +178,17 @@ export async function captureInboundEmail(
     recipient: envelopeTo,
     sender: parsed.from.address,
   })
-  const threadId = await resolveInboundThread(
-    store,
+  const { hideAs, result, threadId } = await sortInboundEmail({
+    blocked: spamRule !== undefined,
+    dependencies,
+    env,
+    findThread: () =>
+      resolveInboundThread(store, mailbox, parsed, receivedAt, configured.ownerEmail),
     mailbox,
-    parsed,
-    receivedAt,
-    configured.ownerEmail,
-  )
+    parsed: parseFailed ? undefined : parsed,
+    requestId,
+    store,
+  })
   const createdThread = threadId === undefined
   const resolvedThreadId = threadId ?? dependencies.generateId(receivedAt)
   const newThread = createdThread
@@ -205,10 +210,12 @@ export async function captureInboundEmail(
     id: dependencies.generateId(receivedAt),
     mimeOrdinal,
   }))
-  const forwardingEnabled = mailbox.forwardTo !== null && spamRule === undefined
+  const forwardTo = spamRule === undefined && hideAs === undefined ? mailbox.forwardTo : null
+  const forwardingEnabled = forwardTo !== null
   try {
     await store.projectInboundMessage({
       ...(newThread === undefined ? {} : { newThread }),
+      sorting: result,
       projection: {
         attachments: attachments.map(({ attachment, id, mimeOrdinal }) => ({
           contentId: attachment.contentId,
@@ -221,8 +228,13 @@ export async function captureInboundEmail(
           size: attachment.bytes.byteLength,
         })),
         message: {
-          spamAt: spamRule ? receivedAt : null,
-          spamReason: spamRule ? `blacklist_${spamRule.kind}` : null,
+          spamAt: spamRule || hideAs === 'spam' ? receivedAt : null,
+          spamReason: spamRule
+            ? `blacklist_${spamRule.kind}`
+            : hideAs === 'spam'
+              ? 'sorting'
+              : null,
+          lowPriorityAt: hideAs === 'low_priority' ? receivedAt : null,
           createdAt: receivedAt,
           direction: 'inbound',
           forwardAttemptedAt: forwardingEnabled && parseFailed ? receivedAt : null,
@@ -277,12 +289,12 @@ export async function captureInboundEmail(
     throw error
   }
 
-  if (!parseFailed && spamRule === undefined && mailbox.forwardTo !== null) {
+  if (!parseFailed && forwardTo !== null) {
     await deliverPendingOwnerForward({
       attachments,
       dependencies,
       env,
-      forwardTo: mailbox.forwardTo,
+      forwardTo,
       mailbox,
       messageId,
       parsed,
