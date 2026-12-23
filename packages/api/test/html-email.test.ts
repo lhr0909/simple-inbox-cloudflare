@@ -120,6 +120,31 @@ describe('isolated HTML email documents', () => {
     expect(renderEmailDocument(`${'<div>'.repeat(10_000)}deep`, [])).toContain('<div>deep</div>')
   })
 
+  it('keeps a CDATA marker in a stylesheet selector as sent', () => {
+    const rule = 'p[title="<![CDATA[amount]]>"]{display:block}'
+    expect(renderEmailDocument(`<style>${rule}</style><p>Total due</p>`, [])).toContain(rule)
+  })
+
+  it('keeps a CDATA marker in a stylesheet background image as sent', () => {
+    const rule =
+      '.stamp{background-image:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><text><![CDATA[PAID]]></text></svg>")}'
+    expect(renderEmailDocument(`<style>${rule}</style><p>Receipt</p>`, [])).toContain(rule)
+  })
+
+  it('gives a CDATA marker in a stylesheet no extra weight at the size limit', () => {
+    const marked = '<style>/*<![CDATA[*/p{color:navy}/*]]>*/</style><p>Invoice</p>'
+    const unmarked = marked.replace('<![CDATA[', '123456789')
+    const room = ' '.repeat(4_000_000 - renderEmailDocument(unmarked, []).length)
+    expect(renderEmailDocument(unmarked + room, [])).toHaveLength(4_000_000)
+    expect(renderEmailDocument(marked + room, [])).toHaveLength(4_000_000)
+  })
+
+  it('keeps a literal escaped CDATA marker escaped in text and attributes', () => {
+    const literal = '&lt;!&amp;#91;CDATA['
+    const html = renderEmailDocument(`<p title="${literal}">${literal}</p>`, [])
+    expect(html).toContain(`<p title="${literal}">${literal}</p>`)
+  })
+
   it('falls back for absent HTML and refuses oversized previews', async () => {
     expect(await htmlPreviewResponse(null, 404).text()).toContain('ok:false')
     expect(() => renderEmailDocument('x'.repeat(4_000_001), [])).toThrow('request_too_large')
