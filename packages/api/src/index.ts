@@ -1,6 +1,7 @@
 import { registerApiTokenRoutes } from './routes/api-tokens'
 import { registerUploadRoutes } from './routes/uploads'
 import { MAX_TOTAL_ATTACHMENT_BYTES, RequestIdSchema } from '@cloudflare-inbox/contracts'
+import { InvalidCursorError } from '@cloudflare-inbox/db'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -91,7 +92,10 @@ export function createApiApp(overrides: Partial<ApiDependencies> = {}) {
   app.notFound((context) => errorResponse(context, 'not_found'))
 
   app.onError((error, context) => {
-    const fault = error instanceof ApiFault ? error : new ApiFault('internal_error')
+    const fault =
+      error instanceof ApiFault
+        ? error
+        : new ApiFault(error instanceof InvalidCursorError ? 'validation_failed' : 'internal_error')
     logEvent(fault.status >= 500 ? 'error' : 'warn', 'api.request.failed', {
       code: fault.code,
       environment: context.env.ENVIRONMENT,
@@ -164,7 +168,9 @@ function hasContentType(header: string | undefined, expected: string): boolean {
 }
 
 function isPrivatePath(path: string): boolean {
-  return /^\/v1\/(?:setup|auth|mailboxes|messages|threads|uploads|downloads)(?:\/|$)/u.test(path)
+  return /^\/v1\/(?:setup|auth|mailboxes|messages|spam-rules|threads|uploads|downloads)(?:\/|$)/u.test(
+    path,
+  )
 }
 
 export const app = createApiApp()

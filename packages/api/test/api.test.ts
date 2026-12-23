@@ -1,5 +1,5 @@
 import { sha256Hex } from '@cloudflare-inbox/mail-core'
-import type { CompleteInstallationInput } from '@cloudflare-inbox/db'
+import { InvalidCursorError, type CompleteInstallationInput } from '@cloudflare-inbox/db'
 import { describe, expect, it, vi } from 'vitest'
 
 import { SESSION_COOKIE_MAX_AGE_SECONDS } from '../src/auth'
@@ -442,6 +442,24 @@ describe('API module', () => {
       readOnly.env,
     )
     expect(forbidden.status).toBe(403)
+  })
+
+  it('answers 400 to a cursor that it cannot read', async () => {
+    const fixture = createFixture()
+    vi.mocked(fixture.inbox.listThreads).mockRejectedValue(new InvalidCursorError())
+    const response = await fixture.app.request(
+      `/v1/threads?mailboxId=${MAILBOX_ID}&cursor=not_a_real_cursor`,
+      { headers: { authorization: `Bearer ${API_TOKEN}` } },
+      fixture.env,
+    )
+    expect(response.status).toBe(400)
+    expect(await errorCode(response)).toBe('validation_failed')
+  })
+
+  it('never lets a cache keep blacklist rules', async () => {
+    const fixture = createFixture()
+    const response = await fixture.app.request('/v1/spam-rules', undefined, fixture.env)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
   })
 
   it('projects mailbox/thread DTOs and applies folder and mutation semantics', async () => {
