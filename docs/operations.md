@@ -581,7 +581,8 @@ uploads the new Worker onto the old schema. On that schema, API tokens and uploa
 
 You can also upload the new version with 0% of the traffic and switch the traffic later. Run the
 `migrations list` command before the switch. No migration may be pending. If 0010 failed, 0009 is
-already applied. Keep the agents paused until after the switch, then check that the new version has 100% of the traffic.
+already applied. Keep the agents paused until after the switch, then check that the new version has
+100% of the traffic.
 
 ### After you deploy
 
