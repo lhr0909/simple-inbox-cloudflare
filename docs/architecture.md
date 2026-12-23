@@ -300,6 +300,10 @@ The check queue returns the emails that Gemini was unsure about, and a sample of
 each finished week, Monday to Monday in UTC. The sample is ordered by the random end of the message ID,
 so it is the same each time. Emails that a rule decided are never in the queue.
 
+The queue runs one minute behind, because an email is stored a few seconds after it is received. A call
+covers the time from one minute before its start date up to one minute before now. A caller that passes the
+time of its previous call as the start date misses nothing.
+
 No route changes the mode or a version. `vp run sorting` does that. See
 [the operations runbook](operations.md#mail-sorting).
 

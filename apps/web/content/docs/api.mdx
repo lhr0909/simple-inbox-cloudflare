@@ -287,13 +287,20 @@ is required. `limit` and `cursor` work as they do for `/threads`.
 
 Each item has `messageId`, `threadId`, `mailboxId`, `receivedAt`, `from`, `subject`, `label`, and `reason`:
 
-- `unsure`: Gemini was not sure enough to hide or to show the email, and it arrived at or after `since`.
+- `unsure`: Gemini was not sure enough to hide or to show the email.
 - `sample`: the email is one of up to 10 hidden ones of a week.
 
-A week runs from Monday 00:00 UTC. Its sample appears one minute after the week ends, and only if the week
-ended after `since`. So a sample can be older than `since`. The sample of a week does not depend on `since`,
-and it stays the same when the owner moves an email. In watch mode, it holds the emails that would have been
-hidden. Emails that a rule decided are never in the queue. A token for selected inboxes gets the unsure
+The queue runs one minute behind. An email is stored a few seconds after it is received, so a call that
+went up to the present could miss it for good. A call covers the time from one minute before `since` up to
+one minute before now. Pass the time of the first page of your previous call as `since`, and you miss
+nothing. An email that becomes due while you read further pages can also be in the next call.
+
+- Unsure emails were received in that time.
+- A week runs from Monday 00:00 UTC. You get its sample if the week ended in that time, so from 00:01 on
+  Monday. A sample can be older than `since`.
+
+The sample of a week does not depend on `since`, and it stays the same when the owner moves an email. In
+watch mode, it holds the emails that would have been hidden. Emails that a rule decided are never in the queue. A token for selected inboxes gets the unsure
 mail and the samples of those inboxes only.
 
 ## Linked webmail attachments

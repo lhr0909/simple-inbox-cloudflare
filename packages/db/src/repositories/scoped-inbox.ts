@@ -762,6 +762,8 @@ export class MailboxScopedRepository {
   async listSortingQueue(input: ListSortingQueueInput): Promise<SortingQueuePage> {
     assertUnixMilliseconds(input.now)
     const limit = clampThreadPageSize(input.limit)
+    const from = input.since - QUEUE_SETTLING_MS
+    const until = input.now - QUEUE_SETTLING_MS
     const after =
       input.cursor === undefined ? { id: '', lastMessageAt: 0 } : decodeThreadCursor(input.cursor)
     const { results } = await this.#binding
@@ -784,7 +786,8 @@ export class MailboxScopedRepository {
           ),
           queued AS (
             SELECT message_id, 'unsure' AS reason FROM message_labels l
-            WHERE l.decided_by = 'gemini' AND l.tier = 'check' AND l.created_at >= ?
+            WHERE l.decided_by = 'gemini' AND l.tier = 'check'
+              AND l.created_at >= ? AND l.created_at < ?
             UNION ALL
             SELECT message_id, 'sample' FROM hidden WHERE place <= ${WEEKLY_SAMPLE_SIZE}
           )
@@ -807,9 +810,10 @@ export class MailboxScopedRepository {
       .bind(
         this.#actorUserId,
         this.#scope,
-        startOfWeek(input.since),
-        startOfWeek(input.now - WEEK_SETTLING_MS),
-        Math.max(input.since, after.lastMessageAt),
+        startOfWeek(from),
+        startOfWeek(until),
+        Math.max(from, after.lastMessageAt),
+        until,
         after.lastMessageAt,
         after.id,
         limit + 1,
@@ -1066,7 +1070,7 @@ export class MailboxScopedRepository {
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1_000
 const FIRST_MONDAY_MS = Date.UTC(1970, 0, 5)
-const WEEK_SETTLING_MS = 60_000
+const QUEUE_SETTLING_MS = 60_000
 const WEEKLY_SAMPLE_SIZE = 10
 
 function startOfWeek(time: number): number {

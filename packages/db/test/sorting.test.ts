@@ -438,6 +438,7 @@ describe('check queue', () => {
   const HOUR = 60 * 60 * 1_000
   const DAY = 24 * HOUR
   const MONDAY = Date.UTC(2026, 7, 3)
+  const STORING_MS = 3_500
   const NEXT_MONDAY = MONDAY + 7 * DAY
   const tail = (value: number) => `01996f7a-7bcd-7000-8000-${value.toString(16).padStart(12, '0')}`
 
@@ -502,7 +503,7 @@ describe('check queue', () => {
 
   it('returns unsure mail from the start date on, oldest first, and leaves the rest out', async () => {
     const { add, list } = queue()
-    add(tail(5), MONDAY - 1, 'check')
+    add(tail(5), MONDAY - 60_001, 'check')
     add(tail(4), MONDAY + HOUR, 'check')
     add(tail(9), MONDAY, 'check')
     add(tail(3), MONDAY, 'show')
@@ -535,14 +536,60 @@ describe('check queue', () => {
 
     expect(await list(MONDAY, NEXT_MONDAY - 1)).toEqual([])
     expect(await list(MONDAY, NEXT_MONDAY + 59_999)).toEqual([])
-    for (const since of [MONDAY - 30 * DAY, MONDAY, MONDAY + 3 * DAY, NEXT_MONDAY - 1]) {
+    for (const since of [MONDAY - 30 * DAY, MONDAY, MONDAY + 3 * DAY, NEXT_MONDAY + 59_999]) {
       for (const now of [NEXT_MONDAY + 60_000, NEXT_MONDAY + 40 * DAY]) {
         const items = await list(since, now)
         expect(ids(items)).toEqual(expected)
         expect(new Set(items.map(({ reason }) => reason))).toEqual(new Set(['sample']))
       }
     }
-    expect(await list(NEXT_MONDAY, NEXT_MONDAY + 40 * DAY)).toEqual([])
+    expect(await list(NEXT_MONDAY + 60_000, NEXT_MONDAY + 40 * DAY)).toEqual([])
+  })
+
+  it.each([
+    ['at 00:00:00.000', 0],
+    ['at 00:00:30', 30_000],
+    ['at 00:00:59.999', 59_999],
+    ['at 00:01:00.000', 60_000],
+    ['on a Wednesday', 2 * DAY + 9 * HOUR],
+  ])('gives a weekly caller %s every unsure email and every sample once', async (_name, offset) => {
+    const { add, list } = queue()
+    const calls = [0, 1, 2, 3, 4, 5].map((week) => MONDAY + week * 7 * DAY + offset)
+    const mail: { at: number; id: string; tier: 'check' | 'hide' }[] = []
+    for (let week = 0; week < 4; week += 1) {
+      const start = MONDAY + week * 7 * DAY
+      for (const [at, tier] of [
+        [start, 'hide'],
+        [start + 3 * DAY, 'hide'],
+        [start + 7 * DAY - 1, 'hide'],
+        [start + 3 * DAY, 'check'],
+        ...[-60_001, -60_000, -59_999, -2_000, -1, 0, 1].map(
+          (distance) => [calls[week + 1]! + distance, 'check'] as const,
+        ),
+      ] as const) {
+        mail.push({ at, id: tail(mail.length + 1), tier })
+      }
+    }
+    const received: string[] = []
+    const stored = new Set<string>()
+    for (let call = 1; call < calls.length; call += 1) {
+      for (const { at, id, tier } of mail) {
+        if (stored.has(id) || at + STORING_MS > calls[call]!) continue
+        add(id, at, tier)
+        stored.add(id)
+      }
+      received.push(...ids(await list(calls[call - 1]!, calls[call]!)))
+    }
+    expect(received.sort()).toEqual(mail.map(({ id }) => id).sort())
+  })
+
+  it('gives an unsure email that is stored just after a call to the next call', async () => {
+    const { add, list } = queue()
+    const call = MONDAY + DAY
+    add(tail(1), call - 61_000, 'check')
+    expect(ids(await list(MONDAY, call))).toEqual([tail(1)])
+    add(tail(2), call - 2_000, 'check')
+    expect(ids(await list(call, call + 7 * DAY))).toEqual([tail(2)])
   })
 
   it('returns all hidden emails of a quiet week, and up to 10 for each week', async () => {
