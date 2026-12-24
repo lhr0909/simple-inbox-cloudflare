@@ -348,17 +348,27 @@ describe('failures', () => {
     expect(changesIn(lines)[0]).toContain(failure)
   })
 
-  it('fails when a conversation of the period cannot be read', async () => {
-    const inbox = new FakeInbox()
-    const { threadId } = inbox.receive({ at: NOW - DAY })
-    const entries = [judged(inbox.receive())]
-    inbox.respond = (path) =>
-      path.endsWith(threadId) ? new Response(null, { status: 500 }) : undefined
-    const { asked, err, exitCode } = await compare(inbox, { entries })
-    expect(exitCode).toBe(1)
-    expect(err).toContain(`GET /v1/threads/${threadId} failed: http_500.`)
-    expect(asked).toEqual([])
-  })
+  it.each([
+    ['http_403', () => new Response(null, { status: 403 })],
+    ['http_500', () => new Response(null, { status: 500 })],
+    ['invalid_answer', () => new Response('{')],
+  ])(
+    'fails without an ID when a conversation of the period cannot be read (%s)',
+    async (failure, respond) => {
+      const inbox = new FakeInbox()
+      const heldBack = inbox.receive({ at: NOW - DAY, isHeldBack: true })
+      const entries = [judged(heldBack), judged(inbox.receive())]
+      inbox.respond = (path) => (path.endsWith(heldBack.threadId) ? respond() : undefined)
+      for (const result of [await compare(inbox, { entries }), await makeList(inbox)]) {
+        expect(result.exitCode).toBe(1)
+        expect(result.asked).toEqual([])
+        expect(result.err).toContain(`A conversation cannot be read: ${failure}.`)
+        for (const id of [heldBack.threadId, heldBack.messageId]) {
+          expect(`${result.out}${result.err}`).not.toContain(id)
+        }
+      }
+    },
+  )
 
   it.each([
     ['an unknown field', { size: 3 }, 'only these fields are allowed'],

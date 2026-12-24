@@ -121,7 +121,7 @@ export async function openInbox(io: EvalsIo): Promise<Inbox> {
       mapInParallel(ids, async (id) => {
         const found = await conversation(id)
         if ('failure' in found) {
-          throw new EvalsError(`GET /v1/threads/${id} failed: ${found.failure}.`)
+          throw new EvalsError(`A conversation cannot be read: ${found.failure}.`)
         }
         return found
       }),
