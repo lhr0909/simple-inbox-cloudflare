@@ -32,6 +32,13 @@ const DOCUMENT: SortingDocument = {
 
 const EMOJI_ON_THE_CUT = `${'a'.repeat(7_999)}😀 and more text`
 
+const CUT_AT_A_SPACE = {
+  displayName: `${'n'.repeat(255)} n`,
+  filename: `${'f'.repeat(175)} f.txt`,
+  filenameWithoutExtension: `${'g'.repeat(179)} g`,
+  subject: `${'s'.repeat(997)} s`,
+}
+
 const EMAILS: readonly Readonly<{ headers: string[]; body: string; to: string }>[] = [
   {
     body: 'Hello,\r\n\r\n  indented text \r\n',
@@ -90,7 +97,36 @@ const EMAILS: readonly Readonly<{ headers: string[]; body: string; to: string }>
     ],
     to: 'other@elsewhere.example.test',
   },
+  {
+    body: [
+      '--part',
+      'Content-Type: text/plain',
+      '',
+      '\ufeff\t A text with odd spaces \u00a0',
+      ...[CUT_AT_A_SPACE.filename, CUT_AT_A_SPACE.filenameWithoutExtension].flatMap((name) => [
+        '--part',
+        'Content-Type: Text/CSV',
+        `Content-Disposition: attachment; filename="${name}"`,
+        '',
+        'content',
+      ]),
+      '--part--',
+    ].join('\r\n'),
+    headers: [
+      `From: "${CUT_AT_A_SPACE.displayName}" <Cut@Sender.Example.Test>`,
+      `Subject: ${CUT_AT_A_SPACE.subject}`,
+      'Reply-To: "A  name" <Reply@Sender.Example.Test>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary=part',
+    ],
+    to: 'Support@Example.Test',
+  },
 ]
+const UNPARSED = ['support@example.test', 'nobody@elsewhere.example.test'].map((to) => ({
+  body: 'An email without a From header.',
+  headers: ['Subject: Unparsed'],
+  to,
+}))
 
 function rawEmail({ body, headers, to }: (typeof EMAILS)[number], index: number): Uint8Array {
   return new TextEncoder().encode(
@@ -156,7 +192,7 @@ it('sends Google the same request for a stored email as the Worker sent on arriv
   }
   const bindings = await installation()
   const fromWorker: string[] = []
-  for (const [index, email] of EMAILS.entries()) {
+  for (const [index, email] of [...EMAILS, ...UNPARSED].entries()) {
     const raw = rawEmail(email, index)
     await receiveEmailWithDependencies(
       {
@@ -179,16 +215,32 @@ it('sends Google the same request for a stored email as the Worker sent on arriv
     )
   }
   expect(fromWorker).toHaveLength(EMAILS.length)
+  const stored = await createInboxDatabase(bindings.DB)
+    .select({
+      failure: messages.providerErrorCode,
+      messageId: messages.id,
+      subject: messages.subject,
+      threadId: messages.threadId,
+    })
+    .from(messages)
+  const unparsed = stored.filter(({ subject }) => subject === 'No subject')
+  expect(new Set(unparsed.map(({ failure }) => failure))).toEqual(
+    new Set([null, 'mime_parse_failed']),
+  )
   const sent = fromWorker.map((body) => JSON.parse(JSON.parse(body).input))
   expect(sent.map(({ product }) => product)).toEqual([
     'Notewell, an iPhone app.',
     'Every product of Example.',
     'Notewell, an iPhone app.',
     'none. This mailbox belongs to the owner and has no product.',
+    'Notewell, an iPhone app.',
   ])
   expect(sent[1].email.replyTo).toHaveLength(3)
   expect(sent[2].email.body).toBe('a'.repeat(7_999))
   expect(sent[3].email.attachments).toHaveLength(3)
+  expect(sent[4].email.from).toBe(`${'n'.repeat(255)} <cut@sender.example.test>`)
+  expect(sent[4].email.subject).toBe(`${'s'.repeat(997)} `)
+  expect(sent[4].email.attachments).toHaveLength(2)
 
   const folder = await mkdtemp(join(tmpdir(), 'sorting-evals-'))
   onTestFinished(() => rm(folder, { force: true, recursive: true }))
@@ -196,13 +248,10 @@ it('sends Google the same request for a stored email as the Worker sent on arriv
   const list = join(folder, 'list.jsonl')
   const version = join(folder, 'new.json')
   await writeFile(version, JSON.stringify(DOCUMENT))
-  const [stored] = await createInboxDatabase(bindings.DB)
-    .select({ messageId: messages.id, threadId: messages.threadId })
-    .from(messages)
-    .limit(1)
+  const { messageId, threadId } = stored[0]!
   await writeFile(
     list,
-    JSON.stringify({ ...stored, decidedBy: 'owner', label: 'real', reason: 'made up' }),
+    JSON.stringify({ decidedBy: 'owner', label: 'real', messageId, reason: 'made up', threadId }),
   )
   const fromTool: string[] = []
   const printed: string[] = []
@@ -225,6 +274,7 @@ it('sends Google the same request for a stored email as the Worker sent on arriv
     warn: (line) => void printed.push(line),
   })
   expect(printed.join('\n')).toContain('CHANGES: 0 emails')
+  expect(printed.join('\n')).toMatch(/^live +7 +0 +0 +0 +7 +5 /mu)
   expect(exitCode).toBe(0)
   expect(fromTool.toSorted()).toEqual([...fromWorker, ...fromWorker].toSorted())
 }, 60_000)

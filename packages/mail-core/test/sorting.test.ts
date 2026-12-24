@@ -62,6 +62,15 @@ describe('decision request', () => {
     )
   })
 
+  it('trims a name that was cut at a space', () => {
+    const { attachments, from } = inputFor({
+      attachments: [{ filename: 'cut name ', mediaType: 'text/plain' }],
+      from: { address: 'sam@example.test', displayName: 'Cut name ' },
+    }).email
+    expect(from).toBe('Cut name <sam@example.test>')
+    expect(attachments).toEqual(['cut name'])
+  })
+
   it('cuts the text at 8,000 characters and never through a character', () => {
     expect(inputFor({ text: 'a'.repeat(8_001) }).email.body).toBe('a'.repeat(8_000))
     expect(inputFor({ text: `${'a'.repeat(7_998)}😀b` }).email.body).toBe(`${'a'.repeat(7_998)}😀`)
