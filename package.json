@@ -10,6 +10,7 @@
     "check:boundaries": "node packages/tooling/scripts/check-boundaries.mjs",
     "check:generated": "node packages/tooling/scripts/check-generated.mjs",
     "sorting:check-model": "packages/mail-core/node_modules/.bin/tsx packages/mail-core/scripts/check-model.ts",
+    "sorting:evals": "packages/mail-core/node_modules/.bin/tsx packages/mail-core/scripts/sorting-evals.ts",
     "sorting": "packages/db/node_modules/.bin/tsx packages/db/scripts/sorting.ts",
     "dev": "wrangler d1 migrations apply DB --local --config wrangler.jsonc && vp run @cloudflare-inbox/web#dev",
     "typegen": "vp run @cloudflare-inbox/web#cf-typegen",
