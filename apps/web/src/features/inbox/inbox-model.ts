@@ -84,6 +84,8 @@ export function threadMatchesFolder(thread: ThreadSummary, folder: ThreadFolder)
       return thread.hasStarred
     case 'sent':
       return thread.hasSent
+    case 'low_priority':
+      return thread.hasLowPriority
     case 'spam':
       return thread.hasSpam
     case 'trash':
@@ -189,8 +191,8 @@ export function applyOptimisticThreadStates(
       if (thread.mailboxId !== mailbox.id) continue
       const projected = applyThreadState(thread, updates[thread.id])
 
-      const previousUnread = thread.archivedAt === null ? thread.unreadCount : 0
-      const projectedUnread = projected.archivedAt === null ? projected.unreadCount : 0
+      const previousUnread = thread.hasInbox ? thread.unreadCount : 0
+      const projectedUnread = projected.hasInbox ? projected.unreadCount : 0
       counts.unread = Math.max(0, counts.unread + projectedUnread - previousUnread)
       for (const folder of [
         'inbox',
@@ -198,6 +200,7 @@ export function applyOptimisticThreadStates(
         'archive',
         'starred',
         'sent',
+        'low_priority',
         'spam',
         'trash',
       ] as const) {
@@ -227,14 +230,16 @@ export function applyOptimisticThreadStates(
     selectedThread: {
       ...selectedThread,
       thread: applyThreadState(selectedThread.thread, update),
-      messages:
-        update.unreadCount === 0 && readAt !== undefined
-          ? selectedThread.messages.map((message) =>
-              message.direction === 'inbound' && message.readAt === null
-                ? { ...message, readAt }
-                : message,
-            )
-          : selectedThread.messages,
+      messages: selectedThread.messages.map((message) => ({
+        ...message,
+        ...messageMarksAfterMove(update.archivedAt),
+        ...(update.unreadCount === 0 &&
+        readAt !== undefined &&
+        message.direction === 'inbound' &&
+        message.readAt === null
+          ? { readAt }
+          : {}),
+      })),
     },
   }
 }
@@ -246,11 +251,30 @@ function applyThreadState(
   if (update === undefined) return thread
   return {
     ...thread,
-    ...(update.archivedAt === undefined
-      ? {}
-      : { archivedAt: update.archivedAt, hasInbox: update.archivedAt === null }),
+    ...threadFoldersAfterMove(update.archivedAt),
     ...(update.unreadCount === undefined ? {} : { unreadCount: update.unreadCount }),
   }
+}
+
+function threadFoldersAfterMove(
+  archivedAt: OptimisticThreadState['archivedAt'],
+): Partial<ThreadSummary> {
+  if (archivedAt === undefined) return {}
+  if (archivedAt !== null) return { archivedAt, hasInbox: false, hasLowPriority: false }
+  return {
+    archivedAt,
+    hasInbox: true,
+    hasLowPriority: false,
+    hasNormal: true,
+    hasSpam: false,
+    hasTrash: false,
+  }
+}
+
+function messageMarksAfterMove(archivedAt: OptimisticThreadState['archivedAt']): Partial<Message> {
+  if (archivedAt === undefined) return {}
+  if (archivedAt !== null) return { inbox: false, lowPriorityAt: null }
+  return { inbox: true, lowPriorityAt: null, spamAt: null, spamReason: null, trashedAt: null }
 }
 
 export function clampPaneSize(value: number, minimum: number, maximum: number): number {

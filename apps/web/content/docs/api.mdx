@@ -45,6 +45,8 @@ origin check, but still need the appropriate scope and mailbox membership.
 | `POST`   | `/threads/{threadId}/read`                         | `settings`                | Mark inbound messages in a thread read        |
 | `POST`   | `/threads/{threadId}/archive`                      | `settings`                | Remove messages from Inbox                    |
 | `DELETE` | `/threads/{threadId}/archive`                      | `settings`                | Move messages to Inbox                        |
+| `GET`    | `/sorting`                                         | `read`, all inboxes       | Show the sorting mode and the live version    |
+| `GET`    | `/sorting/queue`                                   | `read`                    | List sorted mail that needs a check           |
 | `POST`   | `/messages`                                        | `send`                    | Send a new multipart message                  |
 | `POST`   | `/threads/{threadId}/messages`                     | `send`                    | Send a multipart reply                        |
 | `GET`    | `/messages/{messageId}/raw`                        | `read`                    | Download the immutable RFC 822 source         |
@@ -78,14 +80,14 @@ curl 'https://inbox.example.test/api/v1/threads?mailboxId=01996f7a-7bcd-7abc-8de
 
 Supported query fields:
 
-| Field       | Values                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------- |
-| `mailboxId` | Required lower-case UUIDv7 mailbox ID                                                                    |
-| `folder`    | `inbox`, `starred`, `sent`, `all`, `spam`, `trash` (legacy `archive` also accepted); defaults to `inbox` |
-| `unread`    | `1` to return unread threads only, or `0`                                                                |
-| `q`         | Trimmed full-text search query, 1–200 characters                                                         |
-| `limit`     | 1–50; defaults to 25                                                                                     |
-| `cursor`    | Opaque `nextCursor` from the previous response                                                           |
+| Field       | Values                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `mailboxId` | Required lower-case UUIDv7 mailbox ID                                                                                    |
+| `folder`    | `inbox`, `starred`, `sent`, `all`, `low_priority`, `spam`, `trash` (legacy `archive` also accepted); defaults to `inbox` |
+| `unread`    | `1` to return unread threads only, or `0`                                                                                |
+| `q`         | Trimmed full-text search query, 1–200 characters                                                                         |
+| `limit`     | 1–50; defaults to 25                                                                                                     |
+| `cursor`    | Opaque `nextCursor` from the previous response                                                                           |
 
 Cursors are stable continuation tokens, not offsets. Do not decode, edit, or persist them as record
 identifiers.
@@ -231,6 +233,75 @@ mailbox access, raw retention, sanitization, and sandbox requirements still appl
 Mailbox creation accepts `forwardTo` as an email address or `null` to disable forwarding.
 It takes precedence over the legacy `forward` boolean. Mailbox summaries and settings include
 `blocked`, derived from matching recipient blacklist rules. Blocking does not modify existing messages.
+
+## Mail sorting
+
+Mail sorting is off by default. `/capabilities` is public and always reports `ai: false`, so read
+`GET /sorting` for the current mode.
+
+Each message has two sorting fields:
+
+- `lowPriorityAt` is the time when the email was hidden as Low priority, or `null`.
+- `label` is `null` for an email without a label. Otherwise it is an object:
+
+```json
+{
+  "value": "low_priority",
+  "decidedBy": "gemini",
+  "probabilities": { "support": 0.01, "worth_reading": 0.04, "low_priority": 0.9, "spam": 0.05 },
+  "versionId": 3
+}
+```
+
+| Field           | Values                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `value`         | `support`, `worth_reading`, `low_priority`, or `spam`                                   |
+| `decidedBy`     | `rule`, `conversation`, `gemini`, or `owner`                                            |
+| `probabilities` | Four numbers from 0 to 1, or `null` if Gemini did not decide                            |
+| `versionId`     | The version that was live when the email arrived, or `null` if the email was not sorted |
+
+`decidedBy` is `owner` after the owner moves the email in webmail. `probabilities` and `versionId` still
+describe the automatic label. A label does not say where an email is. Use `inbox`, `lowPriorityAt`,
+`spamAt`, and `trashedAt` for that. Mail that sorting puts in Spam has the `spamReason` `sorting`.
+
+Conversations have `hasLowPriority`, and the counts of a mailbox have `low_priority`. The `low_priority`
+folder lists hidden mail. That mail is not in `inbox`, `archive`, or the unread count, and it stays in
+`all`. The locations `inbox`, `not_spam`, `spam`, and `archive` take an email out of Low priority.
+
+### Live version
+
+`GET /sorting` returns the mode and the live version. It needs access to all inboxes, because the
+document names every mailbox.
+
+```json
+{ "mode": "watch", "version": { "id": 3, "note": "", "createdAt": "...", "document": {} } }
+```
+
+`mode` is `off`, `watch`, or `on`. `watch` stores labels and hides nothing. `version` is `null` if none was
+chosen. No endpoint changes the mode or a version.
+
+### Check queue
+
+`GET /sorting/queue?since=2026-08-03T00:00:00.000Z` returns `items` and `nextCursor`, oldest first. `since`
+is required. `limit` and `cursor` work as they do for `/threads`.
+
+Each item has `messageId`, `threadId`, `mailboxId`, `receivedAt`, `from`, `subject`, `label`, and `reason`:
+
+- `unsure`: Gemini was not sure enough to hide or to show the email.
+- `sample`: the email is one of up to 10 hidden ones of a week.
+
+The queue runs one minute behind. An email is stored a few seconds after it is received, so a call that
+went up to the present could miss it for good. A call covers the time from one minute before `since` up to
+one minute before now. Pass the time of the first page of your previous call as `since`, and you miss
+nothing. An email that becomes due while you read further pages can also be in the next call.
+
+- Unsure emails were received in that time.
+- A week runs from Monday 00:00 UTC. You get its sample if the week ended in that time, so from 00:01 on
+  Monday. A sample can be older than `since`.
+
+The sample of a week does not depend on `since`, and it stays the same when the owner moves an email. In
+watch mode, it holds the emails that would have been hidden. Emails that a rule decided are never in the queue. A token for selected inboxes gets the unsure
+mail and the samples of those inboxes only.
 
 ## Linked webmail attachments
 

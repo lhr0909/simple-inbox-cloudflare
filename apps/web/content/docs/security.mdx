@@ -74,7 +74,24 @@ owner. Missing and unauthorized objects share not-found responses where appropri
   token-bearing URLs, searches, and Email recipients.
 - Keep message bodies, raw addresses, tokens, attachments, and storage keys out of application logs.
 
-The application performs no AI inference and sends no mailbox content or metadata to an AI service.
+## Mail sorting and Google
+
+Mail sorting is off by default. While it is off, the application sends no mailbox content or metadata
+to an AI service.
+
+When sorting is on or set to watch only, the Worker asks Google's Gemini API about each new email that
+no blocking rule, sender rule, or conversation decides. It sends:
+
+- the receiving address and the line that you wrote about its product;
+- the name and address of the sender, and the reply-to addresses;
+- the subject, the names of the attachments, and the first 8,000 characters of the text.
+
+It never sends the contents of attachments or the raw email. It tries once, for at most 3 seconds, and
+does not follow redirects. `GEMINI_API_KEY` is an optional secret that only the mail module receives.
+
+Use a key from a paid Gemini project. Under [Google's terms](https://aistudio.google.com/docs/terms),
+Google does not use paid requests to improve its products. Google keeps requests for 55 days
+[to check for abuse](https://aistudio.google.com/docs/usage-policies).
 
 ## Retention and recovery
 

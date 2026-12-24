@@ -6,6 +6,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -384,6 +385,7 @@ export const messages = sqliteTable(
     trashedAt: integer('trashed_at', { mode: 'number' }),
     spamAt: integer('spam_at', { mode: 'number' }),
     spamReason: text('spam_reason'),
+    lowPriorityAt: integer('low_priority_at', { mode: 'number' }),
     readAt: integer('read_at', { mode: 'number' }),
     sendState: text('send_state').notNull(),
     forwardState: text('forward_state').notNull(),
@@ -887,3 +889,85 @@ export const uploadedFiles = sqliteTable('uploaded_files', {
   outboundSendId: text('outbound_send_id').references(() => outboundSends.id),
   createdAt: integer('created_at').notNull(),
 })
+
+export const sortingVersions = sqliteTable(
+  'sorting_versions',
+  {
+    id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+    document: text('document').notNull(),
+    note: text('note').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => ({
+    document: check('sorting_versions_document_check', sql`json_valid(${table.document})`),
+    note: check('sorting_versions_note_check', sql`length(${table.note}) <= 500`),
+    timestamp: check('sorting_versions_created_at_check', sql`${table.createdAt} >= 0`),
+  }),
+)
+
+export const sortingSettings = sqliteTable(
+  'sorting_settings',
+  {
+    id: integer('id', { mode: 'number' }).primaryKey(),
+    mode: text('mode', { enum: ['off', 'watch', 'on'] }).notNull(),
+    versionId: integer('version_id', { mode: 'number' }).references(() => sortingVersions.id),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => ({
+    mode: check('sorting_settings_mode_check', sql`${table.mode} IN ('off', 'watch', 'on')`),
+    singleRow: check('sorting_settings_single_row_check', sql`${table.id} = 1`),
+    timestamp: check('sorting_settings_updated_at_check', sql`${table.updatedAt} >= 0`),
+    version: check(
+      'sorting_settings_version_check',
+      sql`${table.mode} = 'off' OR ${table.versionId} IS NOT NULL`,
+    ),
+  }),
+)
+
+export const messageLabels = sqliteTable(
+  'message_labels',
+  {
+    messageId: text('message_id')
+      .primaryKey()
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    versionId: integer('version_id', { mode: 'number' }).references(() => sortingVersions.id),
+    label: text('label', { enum: ['support', 'worth_reading', 'low_priority', 'spam'] }),
+    decidedBy: text('decided_by', { enum: ['rule', 'conversation', 'gemini'] }),
+    tier: text('tier', { enum: ['hide', 'show', 'check'] }),
+    supportProbability: real('support_probability'),
+    worthReadingProbability: real('worth_reading_probability'),
+    lowPriorityProbability: real('low_priority_probability'),
+    spamProbability: real('spam_probability'),
+    failure: text('failure'),
+    durationMs: integer('duration_ms', { mode: 'number' }),
+    inputTokens: integer('input_tokens', { mode: 'number' }),
+    ownerLabel: text('owner_label', { enum: ['support', 'worth_reading', 'low_priority', 'spam'] }),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => ({
+    call: check(
+      'message_labels_call_check',
+      sql`(${table.failure} IS NULL OR length(${table.failure}) BETWEEN 1 AND 64) AND (${table.durationMs} IS NULL OR ${table.durationMs} >= 0) AND (${table.inputTokens} IS NULL OR ${table.inputTokens} >= 0) AND ${table.createdAt} >= 0`,
+    ),
+    content: check(
+      'message_labels_content_check',
+      sql`${table.label} IS NOT NULL OR ${table.failure} IS NOT NULL OR ${table.ownerLabel} IS NOT NULL`,
+    ),
+    decision: check(
+      'message_labels_decision_check',
+      sql`(${table.label} IS NULL AND ${table.decidedBy} IS NULL AND ${table.tier} IS NULL) OR (${table.versionId} IS NOT NULL AND ${table.label} IS NOT NULL AND ${table.label} IN ('support', 'worth_reading', 'low_priority', 'spam') AND ${table.decidedBy} IS NOT NULL AND ${table.decidedBy} IN ('rule', 'conversation', 'gemini') AND ${table.tier} IS NOT NULL AND ${table.tier} IN ('hide', 'show', 'check'))`,
+    ),
+    ownerLabel: check(
+      'message_labels_owner_label_check',
+      sql`${table.ownerLabel} IS NULL OR ${table.ownerLabel} IN ('support', 'worth_reading', 'low_priority', 'spam')`,
+    ),
+    probabilities: check(
+      'message_labels_probabilities_check',
+      sql`(coalesce(${table.decidedBy}, '') <> 'gemini' AND ${table.supportProbability} IS NULL AND ${table.worthReadingProbability} IS NULL AND ${table.lowPriorityProbability} IS NULL AND ${table.spamProbability} IS NULL) OR (coalesce(${table.decidedBy}, '') = 'gemini' AND ${table.supportProbability} IS NOT NULL AND ${table.supportProbability} BETWEEN 0 AND 1 AND ${table.worthReadingProbability} IS NOT NULL AND ${table.worthReadingProbability} BETWEEN 0 AND 1 AND ${table.lowPriorityProbability} IS NOT NULL AND ${table.lowPriorityProbability} BETWEEN 0 AND 1 AND ${table.spamProbability} IS NOT NULL AND ${table.spamProbability} BETWEEN 0 AND 1)`,
+    ),
+    queueLookup: index('message_labels_queue_idx')
+      .on(table.tier, table.createdAt)
+      .where(sql`${table.decidedBy} = 'gemini'`),
+  }),
+)

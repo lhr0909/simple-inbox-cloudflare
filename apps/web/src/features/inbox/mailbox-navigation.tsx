@@ -2,6 +2,7 @@ import type { ComponentType, SVGProps } from 'react'
 import ArchiveIcon from 'lucide-react/dist/esm/icons/archive.mjs'
 import FileTextIcon from 'lucide-react/dist/esm/icons/file-text.mjs'
 import InboxIcon from 'lucide-react/dist/esm/icons/inbox.mjs'
+import LowPriorityIcon from 'lucide-react/dist/esm/icons/mail-minus.mjs'
 import LogOutIcon from 'lucide-react/dist/esm/icons/log-out.mjs'
 import PanelLeftCloseIcon from 'lucide-react/dist/esm/icons/panel-left-close.mjs'
 import PanelLeftOpenIcon from 'lucide-react/dist/esm/icons/panel-left-open.mjs'
@@ -28,12 +29,13 @@ const FOLDERS: readonly {
   id: ThreadFolder
   label: string
   icon: Icon
-  countKey: 'inbox' | 'all' | 'starred' | 'sent' | 'spam' | 'trash'
+  countKey: 'inbox' | 'all' | 'starred' | 'sent' | 'low_priority' | 'spam' | 'trash'
 }[] = [
   { id: 'inbox', label: 'Inbox', icon: InboxIcon, countKey: 'inbox' },
   { id: 'starred', label: 'Starred', icon: StarIcon, countKey: 'starred' },
   { id: 'sent', label: 'Sent', icon: SendIcon, countKey: 'sent' },
   { id: 'all', label: 'All Mail', icon: ArchiveIcon, countKey: 'all' },
+  { id: 'low_priority', label: 'Low priority', icon: LowPriorityIcon, countKey: 'low_priority' },
   { id: 'spam', label: 'Spam', icon: ShieldIcon, countKey: 'spam' },
   { id: 'trash', label: 'Trash', icon: TrashIcon, countKey: 'trash' },
 ]

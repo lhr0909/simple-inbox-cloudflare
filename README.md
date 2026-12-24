@@ -195,8 +195,33 @@ limits still apply. Upload progress, retries, and removal from a draft are suppo
 See [attachment setup](docs/operations.md#attachment-uploads) for deployment details. Uploads and
 downloads use the Worker’s R2 binding; no R2 S3 credentials or bucket CORS policy are needed.
 
-The application performs no AI inference and sends mailbox content to no AI service. Report
-vulnerabilities through [SECURITY.md](SECURITY.md).
+Report vulnerabilities through [SECURITY.md](SECURITY.md).
+
+## Mail sorting
+
+Mail sorting is off by default. While it is off, the application sends no mailbox content to an AI
+service.
+
+When sorting is on, each new email gets one of four labels: Support, Worth reading, Low priority, or Spam.
+Spam goes to the Spam folder and Low priority mail to a folder of its own. Neither is forwarded.
+**Move to Inbox** brings an email back. A watch-only mode stores labels and hides nothing.
+
+Your blocking rules, your sender rules, and conversations that you have written in decide first. For
+each email that they do not decide, the Worker asks Google's Gemini Decision 2, also in watch-only mode.
+It sends:
+
+- the receiving address and the line that you wrote about its product;
+- the name and address of the sender, and the reply-to addresses;
+- the subject, the names of the attachments, and the first 8,000 characters of the text.
+
+It never sends the contents of attachments or the raw email. The Worker waits at most 3 seconds. If no
+answer comes, the email arrives without a label, as it does with sorting off.
+
+Use a key from a paid Gemini project. Under [Google's terms](https://aistudio.google.com/docs/terms),
+Google does not use paid requests to improve its products. Google keeps requests for 55 days
+[to check for abuse](https://aistudio.google.com/docs/usage-policies).
+
+See [the operations runbook](docs/operations.md#mail-sorting) to turn sorting on or off.
 
 ## License
 

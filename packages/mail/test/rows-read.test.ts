@@ -1,4 +1,12 @@
-import { createInboxDatabase, mailboxes, messages, threads } from '@cloudflare-inbox/db'
+import { DEFAULT_SORTING_DOCUMENT } from '@cloudflare-inbox/contracts/sorting'
+import {
+  createInboxDatabase,
+  mailboxes,
+  messages,
+  sortingSettings,
+  sortingVersions,
+  threads,
+} from '@cloudflare-inbox/db'
 import { seedSyntheticInbox } from '@cloudflare-inbox/db/testing'
 import {
   meterRowsRead,
@@ -9,8 +17,15 @@ import {
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { captureInboundEmail } from '../src/services/inbound'
 import { D1MailStore } from '../src/services/mail-store'
-import { NOW } from './support/fakes'
+import {
+  createDependencies,
+  createFakeEnvironment,
+  createForwardableMessage,
+  FakeMailStore,
+  NOW,
+} from './support/fakes'
 
 const OWNER = 'user_owner'
 const SUPPORT = 'mailbox_support'
@@ -138,6 +153,65 @@ describe.each([
     expect(await claim()).toBe(true)
     expect(metered.takeRowsRead()).toBeLessThan(30)
   })
+
+  it('sorts an arriving email for a few rows more than without sorting', async () => {
+    const db = createInboxDatabase(database.binding)
+    await db
+      .insert(sortingVersions)
+      .values({
+        createdAt: NOW,
+        document: JSON.stringify(DEFAULT_SORTING_DOCUMENT),
+        id: 1,
+        note: '',
+      })
+      .onConflictDoNothing()
+    const store = new D1MailStore(metered.binding)
+    const runtime = createFakeEnvironment()
+    runtime.env.GEMINI_API_KEY = 'synthetic-key'
+    const arrive = async (mode: 'off' | 'on', id: string, inReplyTo: string) => {
+      const values = { id: 1, mode, updatedAt: NOW, versionId: 1 }
+      await db
+        .insert(sortingSettings)
+        .values(values)
+        .onConflictDoUpdate({ set: values, target: sortingSettings.id })
+      const raw = [
+        'From: customer-7@example.test',
+        `To: ${SUPPORT}@example.test`,
+        `Subject: Re: ${id} ${size.conversations}`,
+        `Message-ID: <${id}-${size.conversations}@example.test>`,
+        `In-Reply-To: <${inReplyTo}@example.test>`,
+        '',
+        `Body ${id} ${size.conversations}`,
+      ].join('\r\n')
+      metered.takeRowsRead()
+      const outcome = await captureInboundEmail(
+        createForwardableMessage(new TextEncoder().encode(raw), { to: `${SUPPORT}@example.test` })
+          .message,
+        runtime.env,
+        createDependencies(new FakeMailStore(), {
+          createStore: () => store,
+          fetch: async () =>
+            Response.json({
+              answers: {
+                label: {
+                  probabilities: { support: 1, worth_reading: 0, low_priority: 0, spam: 0 },
+                },
+              },
+            }),
+          generateId: () => crypto.randomUUID(),
+        }),
+        'trace_rows_read_test',
+      )
+      expect(outcome.kind).toBe('captured')
+      return metered.takeRowsRead()
+    }
+    const without = await arrive('off', 'off', 'message-0-7-0')
+    expect(await arrive('on', 'conversation', 'message-0-7-0')).toBeLessThan(without + 20)
+    expect(await arrive('on', 'gemini', 'unknown')).toBeLessThan(without + 20)
+    const answered = `gemini-${size.conversations}`
+    expect(await arrive('on', 'gemini-again', answered)).toBeLessThan(without + 20)
+    expect(without).toBeLessThan(60)
+  }, 30_000)
 
   it('recognizes a reply it already relayed without reading the mailbox', async () => {
     const store = new D1MailStore(metered.binding)

@@ -65,7 +65,17 @@ export function InboxShell({
                   counts[key] += item.counts[key]
                 return counts
               },
-              { all: 0, inbox: 0, archive: 0, starred: 0, sent: 0, spam: 0, trash: 0, unread: 0 },
+              {
+                all: 0,
+                inbox: 0,
+                archive: 0,
+                starred: 0,
+                sent: 0,
+                low_priority: 0,
+                spam: 0,
+                trash: 0,
+                unread: 0,
+              },
             ),
         }
       : null)

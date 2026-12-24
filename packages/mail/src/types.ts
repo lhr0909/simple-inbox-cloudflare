@@ -3,6 +3,7 @@ import type {
   ClaimQueuedSendInput,
   CompleteOutboundProjectionInput,
   InsertInboundProjectionInput,
+  LiveSorting,
   MessageProjection,
   OutboundSendRecord,
   RecordOutboundAttemptInput,
@@ -17,6 +18,7 @@ export type MailBindings = {
   DB: D1Database
   EMAIL: SendEmail
   ENVIRONMENT: string
+  GEMINI_API_KEY?: string
   /** Optional defense in depth for deliberately exposed HTTP deployments. */
   INTERNAL_REQUEST_SECRET?: string
   /** Optional exact sender for authentication mail; defaults to the configured mail domain. */
@@ -121,6 +123,11 @@ export type InboundForwardContext = {
 }
 
 export interface MailStore {
+  getLiveSorting(): Promise<LiveSorting>
+  getConversationForSorting(
+    mailboxId: string,
+    threadId: string,
+  ): Promise<{ hasSupport: boolean; ownerHasWritten: boolean }>
   listSpamRules(ownerEmail: string): Promise<import('@cloudflare-inbox/mail-core').BlacklistRule[]>
   suppressForward(messageId: string, reason: string, now: number): Promise<void>
   claimPendingForward(input: { messageId: string; now: number }): Promise<boolean>
@@ -184,6 +191,7 @@ export interface MailStore {
 
 export interface MailDependencies {
   createStore(binding: D1Database): MailStore
+  fetch: (url: string, init: RequestInit) => Promise<Response>
   generateAliasToken(): string
   generateId(now: number): string
   now(): number

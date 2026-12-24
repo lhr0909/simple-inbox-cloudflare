@@ -3,7 +3,7 @@ import { ThreadFolderSchema } from '../src/folders'
 import { PatchMessageStateSchema } from '../src/threads'
 describe('message organization contracts', () => {
   it('accepts standard folders and rejects retired workflow folders', () => {
-    for (const folder of ['inbox', 'starred', 'sent', 'all', 'spam', 'trash'])
+    for (const folder of ['inbox', 'starred', 'sent', 'all', 'low_priority', 'spam', 'trash'])
       expect(ThreadFolderSchema.safeParse(folder).success).toBe(true)
     expect(ThreadFolderSchema.safeParse('needs-reply').success).toBe(false)
   })

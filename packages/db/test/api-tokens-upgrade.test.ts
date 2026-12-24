@@ -198,28 +198,35 @@ describe('0009 on an installation that already has tokens, mail, and uploads', (
 
 describe('0010 on the same installation', () => {
   const INDEXES = '0010_row_read_indexes.sql'
+  const LATER = MIGRATIONS.filter((name) => name > INDEXES)
 
   it('changes no row and no answer, also when it arrives after 0009', async () => {
     const db = installationBeforeUpgrade()
     db.migrate([UPGRADE])
-    const inbox = new MailboxScopedRepository(db.asD1(), { userId: 'owner' })
-    const answers = async () => [
-      await inbox.listMailboxes(),
-      await inbox.listThreads({ folder: 'all' }),
-      await inbox.getThreadDetail('thread_inbox'),
-    ]
     const rows = allRows(db.sqlite)
-    const before = await answers()
-    expect(before).toMatchObject([
-      [{ id: 'inbox' }, { id: 'sales' }],
-      { items: [{ id: 'thread_sales' }, { id: 'thread_inbox' }] },
-      { messages: [{ id: 'mail_1' }, { id: 'mail_sent' }] },
-    ])
 
     db.migrate([INDEXES])
 
     expect(allRows(db.sqlite)).toEqual(rows)
-    expect(await answers()).toEqual(before)
+
+    db.migrate(LATER)
+    const withoutIndexes = installationBeforeUpgrade()
+    withoutIndexes.migrate([UPGRADE, ...LATER])
+    const answers = async (installation: TestD1Database) => {
+      const inbox = new MailboxScopedRepository(installation.asD1(), { userId: 'owner' })
+      return [
+        await inbox.listMailboxes(),
+        await inbox.listThreads({ folder: 'all' }),
+        await inbox.getThreadDetail('thread_inbox'),
+      ]
+    }
+    const expected = await answers(withoutIndexes)
+    expect(expected).toMatchObject([
+      [{ id: 'inbox' }, { id: 'sales' }],
+      { items: [{ id: 'thread_sales' }, { id: 'thread_inbox' }] },
+      { messages: [{ id: 'mail_1' }, { id: 'mail_sent' }] },
+    ])
+    expect(await answers(db)).toEqual(expected)
     expect(schema(db)).toEqual(schema(upgradedInstallation().db))
   })
 })

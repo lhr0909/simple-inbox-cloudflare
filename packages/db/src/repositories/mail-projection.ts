@@ -3,6 +3,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm'
 import { createInboxDatabase, type InboxDatabase } from '../database'
 import { retryabilityForMessageState } from '../retryability'
 import { messages, replyAliases, threads } from '../schema'
+import { prepareSortingResultInsert, type SortingResult } from './sorting'
 
 export type MessageDirection = 'inbound' | 'outbound'
 export type HtmlPolicy = 'blocked' | 'none' | 'sanitized'
@@ -16,6 +17,7 @@ const MAX_D1_MESSAGE_BODY_PROJECTION_BYTES = 1_500_000
 const UTF8_ENCODER = new TextEncoder()
 
 export interface MessageProjection {
+  lowPriorityAt?: number | null
   spamAt?: number | null
   spamReason?: string | null
   createdAt: number
@@ -91,6 +93,7 @@ export interface CompleteOutboundProjectionInput {
 export interface InsertInboundProjectionInput {
   newThread?: NewThread
   projection: InsertMessageProjectionInput
+  sorting?: SortingResult | undefined
 }
 
 export interface NewThread {
@@ -164,6 +167,16 @@ export class MailProjectionRepository {
     const aggregateIndex = statements.length - 2
     const searchIndex = statements.length - 1
     const message = input.projection.message
+    if (input.sorting !== undefined) {
+      statements.push(
+        prepareSortingResultInsert(
+          this.#binding,
+          message.id,
+          message.receivedAt ?? message.createdAt,
+          input.sorting,
+        ),
+      )
+    }
     statements.push(
       // Setting workflow_state, even to its current value, fires threads_search_workflow_update,
       // which reads the whole message_search table.
@@ -182,7 +195,7 @@ export class MailProjectionRepository {
             updated_at = max(updated_at, ?)
           WHERE id = ? AND mailbox_id = ?
         `)
-        .bind(message.spamAt ? 1 : 0, message.updatedAt, message.threadId, message.mailboxId),
+        .bind(isHidden(message) ? 1 : 0, message.updatedAt, message.threadId, message.mailboxId),
     )
 
     const results = await this.#binding.batch(statements)
@@ -264,10 +277,11 @@ export class MailProjectionRepository {
             from_address, from_name, subject, preview, text_body, html_body,
             html_policy, sent_at, received_at, raw_r2_key, raw_size, raw_sha256,
             read_at, send_state, forward_state, provider_error_code, retryability,
-            send_attempted_at, forward_attempted_at, created_at, updated_at, inbox, spam_at, spam_reason
+            send_attempted_at, forward_attempted_at, created_at, updated_at, inbox, spam_at, spam_reason,
+            low_priority_at
           ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           )
         `)
         .bind(
@@ -300,9 +314,10 @@ export class MailProjectionRepository {
           message.forwardAttemptedAt,
           message.createdAt,
           message.updatedAt,
-          message.direction === 'inbound' && !message.spamAt ? 1 : 0,
+          message.direction === 'inbound' && !isHidden(message) ? 1 : 0,
           message.spamAt ?? null,
           message.spamReason ?? null,
+          message.lowPriorityAt ?? null,
         ),
     ]
 
@@ -620,6 +635,10 @@ export class MailProjectionRepository {
       .limit(1)
     return row
   }
+}
+
+function isHidden(message: MessageProjection): boolean {
+  return Boolean(message.spamAt) || Boolean(message.lowPriorityAt)
 }
 
 function validateProjection(input: InsertMessageProjectionInput): void {

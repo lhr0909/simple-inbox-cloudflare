@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ArchiveRestoreIcon from 'lucide-react/dist/esm/icons/archive-restore.mjs'
+import InboxIcon from 'lucide-react/dist/esm/icons/inbox.mjs'
 import MailOpenIcon from 'lucide-react/dist/esm/icons/mail-open.mjs'
 import PaperclipIcon from 'lucide-react/dist/esm/icons/paperclip.mjs'
 import RefreshIcon from 'lucide-react/dist/esm/icons/refresh-cw.mjs'
@@ -32,9 +33,10 @@ const UNDO_WINDOW_MS = 8_000
 const BULK_ACTIONS: Readonly<
   Record<
     BulkMoveLocation,
-    Readonly<{ label: string; icon: typeof TrashIcon; undo: BulkMoveLocation; done: string }>
+    Readonly<{ label: string; icon: typeof TrashIcon; undo: BulkMoveLocation | null; done: string }>
   >
 > = {
+  inbox: { label: 'Move to Inbox', icon: InboxIcon, undo: null, done: 'moved to Inbox' },
   trash: { label: 'Trash', icon: TrashIcon, undo: 'restore', done: 'moved to Trash' },
   spam: { label: 'Spam', icon: ShieldIcon, undo: 'not_spam', done: 'moved to Spam' },
   restore: {
@@ -48,6 +50,7 @@ const BULK_ACTIONS: Readonly<
 
 function bulkLocations(folder: ThreadFolder): readonly BulkMoveLocation[] {
   if (folder === 'trash') return ['restore']
+  if (folder === 'low_priority') return ['trash', 'inbox']
   if (folder === 'spam') return ['trash', 'not_spam']
   return ['trash', 'spam']
 }
@@ -161,11 +164,13 @@ export function ThreadListPane({
 
   async function undoLastMove(): Promise<void> {
     if (!onBulkMove || lastMove === null) return
+    const { undo } = BULK_ACTIONS[lastMove.location]
+    if (undo === null) return
     setMoving(true)
     try {
       const result = await onBulkMove(
         lastMove.threads.map((thread) => thread.id),
-        BULK_ACTIONS[lastMove.location].undo,
+        undo,
         lastMove.threads,
       )
       const failed = new Set(result.failed)
@@ -308,9 +313,16 @@ export function ThreadListPane({
             {lastMove.threads.length} conversation{lastMove.threads.length === 1 ? '' : 's'}{' '}
             {BULK_ACTIONS[lastMove.location].done}.
           </span>
-          <Button disabled={moving} onClick={() => void undoLastMove()} size="xs" variant="outline">
-            Undo
-          </Button>
+          {BULK_ACTIONS[lastMove.location].undo === null ? null : (
+            <Button
+              disabled={moving}
+              onClick={() => void undoLastMove()}
+              size="xs"
+              variant="outline"
+            >
+              Undo
+            </Button>
+          )}
           <Button
             aria-label="Dismiss"
             onClick={() => setLastMove(null)}

@@ -41,6 +41,9 @@ beforeAll(async () => {
     now: NOW,
     users: [{ email: 'owner@example.test', id: OWNER }],
   })
+  await database.binding
+    .prepare("INSERT INTO sorting_versions (document, note, created_at) VALUES ('{}', '', 1)")
+    .run()
 }, 60_000)
 
 afterAll(() => database.close())
@@ -66,6 +69,19 @@ describe.each([
         VALUES ('file', ?, 'a.txt', 'text/plain', 1, 'key', 'part', 'token', 'etag', 'send-0-1', 1)
         ON CONFLICT DO NOTHING`)
       .bind(OWNER)
+      .run()
+    await database.binding
+      .prepare(`INSERT INTO message_labels (message_id, version_id, label, decided_by, tier,
+          support_probability, worth_reading_probability, low_priority_probability,
+          spam_probability, created_at)
+        SELECT id, 1, 'spam', iif(rowid % 2, 'gemini', 'rule'), iif(rowid % 4 = 1, 'check', 'hide'),
+          iif(rowid % 2, 0.25, NULL), iif(rowid % 2, 0.25, NULL), iif(rowid % 2, 0.25, NULL),
+          iif(rowid % 2, 0.25, NULL), received_at
+        FROM (SELECT row_number() OVER (ORDER BY id) AS rowid, id, received_at FROM messages
+          WHERE mailbox_id = 'mailbox_support' AND direction = 'inbound'
+            AND CAST(substr(thread_id, 10) AS INTEGER) BETWEEN 10 AND 29)
+        WHERE true
+        ON CONFLICT DO NOTHING`)
       .run()
   }, 60_000)
 
@@ -107,8 +123,23 @@ describe.each([
     expect(rows).toBeLessThan(size.conversations * 3 * 4 * 3 + 1_500)
   })
 
-  it('stores an inbound message without reading the rest of the mail', async () => {
-    const id = `new-${size.conversations}`
+  it.each([
+    ['an inbound message', undefined],
+    [
+      'a sorted message',
+      {
+        decidedBy: 'gemini',
+        durationMs: 400,
+        inputTokens: 500,
+        kind: 'answered',
+        label: 'support',
+        probabilities: { support: 1, worth_reading: 0, low_priority: 0, spam: 0 },
+        tier: 'show',
+        versionId: 1,
+      },
+    ],
+  ] as const)('stores %s without reading the rest of the mail', async (name, sorting) => {
+    const id = `new-${name.length}-${size.conversations}`
     const rows = await rowsRead(() =>
       new MailProjectionRepository(metered.binding).insertInboundProjection({
         projection: {
@@ -124,7 +155,7 @@ describe.each([
             htmlPolicy: 'none',
             id,
             inReplyTo: null,
-            ingestDigest: String(size.conversations).padStart(64, 'e'),
+            ingestDigest: `${name.length}${size.conversations}`.padStart(64, 'e'),
             internetMessageId: `<${id}@example.test>`,
             mailboxId: SUPPORT,
             preview: 'Preview',
@@ -148,9 +179,19 @@ describe.each([
           ],
           references: [],
         },
+        sorting,
       }),
     )
     expect(rows).toBeLessThan(50)
+  })
+
+  it('reads the check queue without reading mail that is not in it', async () => {
+    const week = NOW + 60 * 24 * 60 * 60 * 1_000
+    const rows = await rowsRead(async () => {
+      const page = await inbox().listSortingQueue({ limit: 50, now: week, since: NOW })
+      expect(page.items).toHaveLength(20)
+    })
+    expect(rows).toBeLessThan(250)
   })
 
   it('serves a shared or authorized upload without reading every send', async () => {

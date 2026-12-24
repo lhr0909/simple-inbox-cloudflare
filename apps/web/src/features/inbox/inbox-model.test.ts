@@ -89,6 +89,154 @@ describe('inbox presentation model', () => {
     expect(projected.mailboxes[0]?.counts.unread).toBe(data.mailboxes[0]!.counts.unread - 2)
   })
 
+  it('reads an unread email outside the Inbox without lowering the Inbox unread count', () => {
+    const [summary] = data.threads.filter((thread) => thread.unreadCount === 2)
+    for (const hidden of [{ hasLowPriority: true }, { hasNormal: false, hasSpam: true }]) {
+      const thread = { ...summary!, archivedAt: null, hasInbox: false, ...hidden }
+      const projected = applyOptimisticThreadStates(
+        { ...data, threads: [thread] },
+        { [thread.id]: { unreadCount: 0 } },
+      )
+      expect(projected.threads[0]?.unreadCount).toBe(0)
+      expect(projected.mailboxes[0]?.counts).toEqual(data.mailboxes[0]!.counts)
+    }
+  })
+
+  it('moves a Low priority conversation to the Inbox with its counts and its mark', () => {
+    const { messages, thread } = data.selectedThread!
+    const hidden = { ...thread, hasInbox: false, hasLowPriority: true }
+    const before = {
+      ...data,
+      mailboxes: data.mailboxes.map((mailbox) => ({
+        ...mailbox,
+        counts: { ...mailbox.counts, low_priority: 1 },
+      })),
+      selectedThread: {
+        messages: messages.map((message) => ({
+          ...message,
+          lowPriorityAt: message.direction === 'inbound' ? message.sentAt : null,
+        })),
+        thread: hidden,
+      },
+      threads: [hidden],
+    }
+    const projected = applyOptimisticThreadStates(
+      before,
+      { [thread.id]: { archivedAt: null, unreadCount: 1 } },
+      { folder: 'low_priority', unreadOnly: false },
+    )
+    expect(projected.threads).toEqual([])
+    expect(projected.selectedThread?.thread).toMatchObject({
+      hasInbox: true,
+      hasLowPriority: false,
+    })
+    expect(
+      projected.selectedThread?.messages.every(({ lowPriorityAt }) => lowPriorityAt === null),
+    ).toBe(true)
+    const { counts } = data.mailboxes[0]!
+    expect(projected.mailboxes[0]?.counts).toMatchObject({
+      all: counts.all,
+      inbox: counts.inbox + 1,
+      low_priority: 0,
+      unread: counts.unread + 1,
+    })
+  })
+
+  describe('moving a conversation with sorted spam and a Low priority reply', () => {
+    const { messages, thread } = data.selectedThread!
+    const at = '2026-08-01T02:00:00.000Z'
+    const hidden = {
+      ...thread,
+      hasInbox: false,
+      hasLowPriority: true,
+      hasNormal: true,
+      hasSpam: true,
+      hasTrash: true,
+    }
+    const mixed = messages.map((message, index) => ({
+      ...message,
+      inbox: false,
+      lowPriorityAt: index === 2 ? at : null,
+      spamAt: index === 0 ? at : null,
+      spamReason: index === 0 ? 'sorting' : null,
+      trashedAt: index === 1 ? at : null,
+    }))
+    const counts = { ...data.mailboxes[0]!.counts, low_priority: 1, spam: 1, trash: 1 }
+    const before = {
+      ...data,
+      mailboxes: data.mailboxes.map((mailbox) => ({ ...mailbox, counts })),
+      selectedThread: { messages: mixed, thread: hidden },
+      threads: [hidden],
+    }
+
+    it('to the Inbox clears every mark, as the server does', () => {
+      const projected = applyOptimisticThreadStates(before, { [thread.id]: { archivedAt: null } })
+      const flags = {
+        archivedAt: null,
+        hasInbox: true,
+        hasLowPriority: false,
+        hasNormal: true,
+        hasSpam: false,
+        hasTrash: false,
+      }
+      expect(projected.threads[0]).toMatchObject(flags)
+      expect(projected.selectedThread?.thread).toMatchObject(flags)
+      expect(projected.selectedThread?.messages).toEqual(
+        mixed.map((message) => ({
+          ...message,
+          inbox: true,
+          lowPriorityAt: null,
+          spamAt: null,
+          spamReason: null,
+          trashedAt: null,
+        })),
+      )
+      expect(projected.mailboxes[0]?.counts).toMatchObject({
+        all: counts.all,
+        inbox: counts.inbox + 1,
+        low_priority: 0,
+        spam: 0,
+        trash: 0,
+      })
+    })
+
+    it('to the archive clears Low priority and keeps Spam and Trash', () => {
+      const projected = applyOptimisticThreadStates(before, { [thread.id]: { archivedAt: at } })
+      expect(projected.selectedThread?.thread).toMatchObject({
+        archivedAt: at,
+        hasInbox: false,
+        hasLowPriority: false,
+        hasNormal: true,
+        hasSpam: true,
+        hasTrash: true,
+      })
+      expect(projected.selectedThread?.messages).toEqual(
+        mixed.map((message) => ({ ...message, inbox: false, lowPriorityAt: null })),
+      )
+      expect(projected.mailboxes[0]?.counts).toMatchObject({
+        inbox: counts.inbox,
+        low_priority: 0,
+        spam: 1,
+        trash: 1,
+      })
+    })
+
+    it('from Spam alone counts it in All Mail again', () => {
+      const spam = { ...hidden, hasLowPriority: false, hasNormal: false, hasTrash: false }
+      const projected = applyOptimisticThreadStates(
+        { ...before, selectedThread: null, threads: [spam] },
+        { [thread.id]: { archivedAt: null } },
+        { folder: 'spam', unreadOnly: false },
+      )
+      expect(projected.threads).toEqual([])
+      expect(projected.mailboxes[0]?.counts).toMatchObject({
+        all: counts.all + 1,
+        inbox: counts.inbox + 1,
+        spam: 0,
+      })
+    })
+  })
+
   it('lists every inbound message as an explicit reply target', () => {
     expect(
       inboundReplyTargets(data.selectedThread?.messages ?? []).map((message) => message.id),

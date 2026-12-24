@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import ArchiveIcon from 'lucide-react/dist/esm/icons/archive.mjs'
 import ArrowLeftIcon from 'lucide-react/dist/esm/icons/arrow-left.mjs'
 import FileTextIcon from 'lucide-react/dist/esm/icons/file-text.mjs'
+import InboxIcon from 'lucide-react/dist/esm/icons/inbox.mjs'
 import MailOpenIcon from 'lucide-react/dist/esm/icons/mail-open.mjs'
 import PaperclipIcon from 'lucide-react/dist/esm/icons/paperclip.mjs'
 import StarIcon from 'lucide-react/dist/esm/icons/star.mjs'
@@ -122,7 +123,8 @@ export function ConversationPane({
     )
   }
 
-  const archived = !detail.thread.hasInbox
+  const { hasLowPriority } = detail.thread
+  const outsideInbox = hasLowPriority || !detail.thread.hasInbox
   const canReply = inboundReplyTargets(detail.messages).length > 0
   return (
     <section
@@ -149,12 +151,16 @@ export function ConversationPane({
         </div>
         <Button
           disabled={busy}
-          onClick={() => void onArchiveThread?.(detail.thread.id, !archived)}
+          onClick={() => void onArchiveThread?.(detail.thread.id, !outsideInbox)}
           size="sm"
           variant="ghost"
         >
-          <ArchiveIcon aria-hidden="true" className="size-4" />
-          {archived ? 'Restore' : 'Archive'}
+          {hasLowPriority ? (
+            <InboxIcon aria-hidden="true" className="size-4" />
+          ) : (
+            <ArchiveIcon aria-hidden="true" className="size-4" />
+          )}
+          {hasLowPriority ? 'Move to Inbox' : outsideInbox ? 'Restore' : 'Archive'}
         </Button>
         <Button
           disabled={busy || !canReply}
@@ -381,8 +387,12 @@ function MessageCard({
                   ? 'Blocked sender address'
                   : message.spamReason === 'blacklist_domain'
                     ? 'Blocked sender domain'
-                    : 'Marked as spam'}
+                    : message.spamReason === 'sorting'
+                      ? 'Sorted as spam'
+                      : 'Marked as spam'}
             </p>
+          ) : message.lowPriorityAt !== null && !message.inbox ? (
+            <p className="border-t bg-muted px-4 py-2 text-xs">Low priority</p>
           ) : null}
           {message.trashedAt !== null ? (
             <p className="border-t px-4 py-2 text-xs text-muted-foreground">In Trash</p>

@@ -621,6 +621,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "low_priority": {
+            "type": "integer",
+            "minimum": 0
+          },
           "spam": {
             "type": "integer",
             "minimum": 0
@@ -638,7 +642,17 @@
             "minimum": 0
           }
         },
-        "required": ["all", "unread", "inbox", "starred", "spam", "trash", "sent", "archive"],
+        "required": [
+          "all",
+          "unread",
+          "inbox",
+          "starred",
+          "low_priority",
+          "spam",
+          "trash",
+          "sent",
+          "archive"
+        ],
         "additionalProperties": false
       },
       "MailboxSettings": {
@@ -817,6 +831,9 @@
           "hasStarred": {
             "type": "boolean"
           },
+          "hasLowPriority": {
+            "type": "boolean"
+          },
           "hasSpam": {
             "type": "boolean"
           },
@@ -869,6 +886,7 @@
           "hasInbox",
           "hasSent",
           "hasStarred",
+          "hasLowPriority",
           "hasSpam",
           "hasTrash",
           "hasNormal",
@@ -915,7 +933,7 @@
       },
       "ThreadFolder": {
         "type": "string",
-        "enum": ["inbox", "starred", "sent", "all", "spam", "trash", "archive"]
+        "enum": ["inbox", "starred", "sent", "all", "low_priority", "spam", "trash", "archive"]
       },
       "ThreadDetailResponse": {
         "type": "object",
@@ -1034,6 +1052,14 @@
           "spamReason": {
             "type": ["string", "null"]
           },
+          "lowPriorityAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "example": "2026-08-01T05:00:00.000Z"
+          },
+          "label": {
+            "$ref": "#/components/schemas/MessageLabel"
+          },
           "readAt": {
             "type": ["string", "null"],
             "format": "date-time",
@@ -1086,6 +1112,8 @@
           "trashedAt",
           "spamAt",
           "spamReason",
+          "lowPriorityAt",
+          "label",
           "readAt",
           "sendState",
           "forwardState",
@@ -1140,6 +1168,58 @@
           }
         },
         "required": ["kind", "position", "address", "displayName"],
+        "additionalProperties": false
+      },
+      "MessageLabel": {
+        "type": ["object", "null"],
+        "properties": {
+          "value": {
+            "$ref": "#/components/schemas/SortingLabel"
+          },
+          "decidedBy": {
+            "type": "string",
+            "enum": ["rule", "conversation", "gemini", "owner"]
+          },
+          "probabilities": {
+            "$ref": "#/components/schemas/SortingProbabilities"
+          },
+          "versionId": {
+            "type": ["integer", "null"],
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": ["value", "decidedBy", "probabilities", "versionId"],
+        "additionalProperties": false
+      },
+      "SortingLabel": {
+        "type": "string",
+        "enum": ["support", "worth_reading", "low_priority", "spam"]
+      },
+      "SortingProbabilities": {
+        "type": ["object", "null"],
+        "properties": {
+          "support": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "worth_reading": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "low_priority": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "spam": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": ["support", "worth_reading", "low_priority", "spam"],
         "additionalProperties": false
       },
       "DeliveryFailure": {
@@ -1221,6 +1301,260 @@
             "maxItems": 80
           }
         },
+        "additionalProperties": false
+      },
+      "SortingResponse": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/SortingMode"
+          },
+          "version": {
+            "$ref": "#/components/schemas/SortingVersion"
+          }
+        },
+        "required": ["mode", "version"],
+        "additionalProperties": false
+      },
+      "SortingMode": {
+        "type": "string",
+        "enum": ["off", "watch", "on"]
+      },
+      "SortingVersion": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-01T05:00:00.000Z"
+          },
+          "document": {
+            "$ref": "#/components/schemas/SortingDocument"
+          }
+        },
+        "required": ["id", "note", "createdAt", "document"],
+        "additionalProperties": false
+      },
+      "SortingDocument": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,99}$"
+          },
+          "instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "criteria": {
+            "type": "object",
+            "properties": {
+              "support": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "worth_reading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "low_priority": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "spam": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": ["support", "worth_reading", "low_priority", "spam"],
+            "additionalProperties": false
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "match": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 254,
+                      "format": "email",
+                      "example": "owner@example.test"
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "example": "mail.example.test"
+                    }
+                  ]
+                },
+                "line": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": ["match", "line"],
+              "additionalProperties": false
+            },
+            "maxItems": 500
+          },
+          "senderRules": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["sender"]
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 254,
+                      "format": "email",
+                      "example": "owner@example.test"
+                    },
+                    "label": {
+                      "$ref": "#/components/schemas/SortingLabel"
+                    }
+                  },
+                  "required": ["kind", "value", "label"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["domain"]
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "example": "mail.example.test"
+                    },
+                    "label": {
+                      "$ref": "#/components/schemas/SortingLabel"
+                    }
+                  },
+                  "required": ["kind", "value", "label"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "maxItems": 500
+          },
+          "cutoffs": {
+            "type": "object",
+            "properties": {
+              "hide": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 1
+              },
+              "show": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": ["hide", "show"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["model", "instructions", "criteria", "products", "senderRules", "cutoffs"],
+        "additionalProperties": false
+      },
+      "SortingQueueResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SortingQueueItem"
+            },
+            "maxItems": 50
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "minLength": 16,
+            "maxLength": 512,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "example": "eyJ2IjoxLCJ0IjoxNzY3MjI1NjAwMDAwfQ"
+          }
+        },
+        "required": ["items", "nextCursor"],
+        "additionalProperties": false
+      },
+      "SortingQueueItem": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "01996f7a-7bcd-7abc-8def-3123456789ab"
+          },
+          "threadId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "01996f7a-7bcd-7abc-8def-2123456789ab"
+          },
+          "mailboxId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "01996f7a-7bcd-7abc-8def-1123456789ab"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-01T05:00:00.000Z"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 998,
+            "example": "Quarterly receipt"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["unsure", "sample"]
+          },
+          "label": {
+            "$ref": "#/components/schemas/MessageLabel"
+          }
+        },
+        "required": [
+          "messageId",
+          "threadId",
+          "mailboxId",
+          "receivedAt",
+          "from",
+          "subject",
+          "reason",
+          "label"
+        ],
         "additionalProperties": false
       },
       "SendResponse": {
@@ -3597,6 +3931,145 @@
           },
           "404": {
             "description": "The requested resource was absent or unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sorting": {
+      "get": {
+        "operationId": "getSorting",
+        "tags": ["Sorting"],
+        "responses": {
+          "200": {
+            "description": "JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SortingResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The operation is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sorting/queue": {
+      "get": {
+        "operationId": "listSortingQueue",
+        "tags": ["Sorting"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "example": "2026-08-01T05:00:00.000Z"
+            },
+            "required": true,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 512,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "example": "eyJ2IjoxLCJ0IjoxNzY3MjI1NjAwMDAwfQ"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[1-9]|[1-4][0-9]|50)$"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SortingQueueResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The operation is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected error occurred.",
             "content": {
               "application/json": {
                 "schema": {

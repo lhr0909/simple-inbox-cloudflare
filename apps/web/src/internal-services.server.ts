@@ -23,6 +23,7 @@ export type RootBindings = {
   DB: D1Database
   EMAIL: SendEmail
   ENVIRONMENT: string
+  GEMINI_API_KEY?: string
   /** Optional exact sender for authentication mail. Store it as a secret to survive deploys. */
   MAGIC_LINK_FROM_EMAIL?: string
   STORAGE: R2Bucket
@@ -105,6 +106,7 @@ function createMailBindings(bindings: RootBindings, settings: InstallationSettin
     DB: bindings.DB,
     EMAIL: bindings.EMAIL,
     ENVIRONMENT: bindings.ENVIRONMENT,
+    ...(bindings.GEMINI_API_KEY === undefined ? {} : { GEMINI_API_KEY: bindings.GEMINI_API_KEY }),
     ...(bindings.MAGIC_LINK_FROM_EMAIL === undefined
       ? {}
       : { MAGIC_LINK_FROM_EMAIL: bindings.MAGIC_LINK_FROM_EMAIL }),

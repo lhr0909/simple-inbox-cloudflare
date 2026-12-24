@@ -13,6 +13,7 @@ import {
   PreviewSchema,
   SubjectSchema,
 } from './primitives'
+import { MessageLabelSchema } from './sorting-labels'
 
 export const MESSAGE_DIRECTIONS = ['inbound', 'outbound'] as const
 export const MessageDirectionSchema = z.enum(MESSAGE_DIRECTIONS)
@@ -118,6 +119,8 @@ export const MessageSchema = z
     trashedAt: IsoDateTimeSchema.nullable(),
     spamAt: IsoDateTimeSchema.nullable(),
     spamReason: z.string().nullable(),
+    lowPriorityAt: IsoDateTimeSchema.nullable(),
+    label: MessageLabelSchema.nullable(),
     readAt: IsoDateTimeSchema.nullable(),
     sendState: SendStateSchema,
     forwardState: ForwardStateSchema,

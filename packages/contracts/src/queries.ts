@@ -10,7 +10,7 @@ export const DEFAULT_THREAD_PAGE_SIZE = 25
 
 export const SearchQuerySchema = z.string().trim().min(1).max(200)
 
-const PageSizeQuerySchema = z
+export const PageSizeQuerySchema = z
   .string()
   .regex(/^(?:[1-9]|[1-4][0-9]|50)$/, 'Page size must be between 1 and 50')
 

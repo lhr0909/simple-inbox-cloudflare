@@ -189,7 +189,8 @@ safe structured application logs without message content.
 
 Inbound email enters the root `email()` export. After the installation gate, the mail service writes
 the canonical raw object to R2, parses and projects it into D1, associates it with a thread, and then
-optionally forwards it. Cloudflare Email Routing is the inbound trust boundary: every valid envelope
+optionally forwards it. If [mail sorting](#mail-sorting) is on, the email gets a label before it is
+stored. Cloudflare Email Routing is the inbound trust boundary: every valid envelope
 recipient delivered to the Worker is captured, regardless of whether its domain matches the primary
 domain chosen during setup. Newly discovered recipients get an owner-scoped mailbox with
 `whitelisted = false` and no forwarding destination. They are grouped under **Other inbound** and
@@ -203,7 +204,8 @@ relationships survive promotion. Creation accepts an explicit forwarding destina
 messages remain `not_applicable` and are never replayed as forwards. Hiding an inbox disables its
 effective forwarding while retaining its destination preference for later reactivation.
 
-Messages own inbox membership, `readAt`, `starredAt`, `spamAt`, `spamReason`, and `trashedAt`.
+Messages own inbox membership, `readAt`, `starredAt`, `spamAt`, `spamReason`, `lowPriorityAt`, and
+`trashedAt`.
 Threads aggregate these into overlapping views. Sent means at least one successfully sent outbound
 message outside Spam/Trash, irrespective of the most recent direction or archive state. All Mail
 includes archived mail and excludes Spam/Trash. Folder counts use the same predicates as list/search.
@@ -227,7 +229,7 @@ recipient filtering. The Spam confirmation first saves an explicit sender/domain
 a failed second step reports that the rule was saved and allows an idempotent retry. Block mailbox in mailbox settings only saves a recipient rule; it never changes existing message state.
 Mailbox summaries and settings derive `blocked` from the actor’s recipient rules. Blocked mailboxes are excluded from the dropdown and included in Other inbound listing, search, and counts, even when whitelisted. Removing a rule restores the prior visibility preference. No backfill is needed for existing rules. Manual Not spam
 restores a message without deleting its blacklist rule or forwarding historical mail. General settings
-owns the shared blacklist and browser theme; mailbox settings owns alias and forwarding preferences. There are no keyword rules, AI calls, or new Cloudflare resources.
+owns the shared blacklist and browser theme; mailbox settings owns alias and forwarding preferences. There are no keyword rules.
 
 Mail and attachments have no automatic expiration. Spam and Trash remain recoverable until an
 owner explicitly removes stored data; moving a message there does not start a deletion timer.
@@ -247,6 +249,63 @@ remain outside SQL transactions and retain their own repair and lifecycle path.
 The `scheduled()` handler is a no-op even if an old cron is invoked. Historical retention fields
 and tombstones remain for compatibility but never schedule or resume deletion. Existing R2 object
 expiration rules must be disabled separately by the owner; code cannot override bucket lifecycle.
+
+## Mail sorting
+
+Mail sorting is off by default. While it is off, an arriving email reads one settings row, and no
+mailbox content goes to an AI service.
+
+`services/sorting.ts` in `packages/mail` runs after the raw email is saved and its conversation is
+found, and before the email is stored and forwarded. The first match decides:
+
+1. A blocking rule. The email is Spam, as without sorting.
+2. A sender rule of the live version. It gives a fixed label.
+3. A conversation that the owner has written in. The email is never hidden. It is Support if a message
+   in the conversation is Support, and Worth reading otherwise.
+4. Gemini Decision 2. The Worker asks one question, once, and waits at most 3 seconds.
+   - Spam and Low priority together reach 90 percent: the email is hidden under the likelier label.
+   - Support or Worth reading reaches 60 percent: the email goes to the Inbox.
+   - Anything else goes to the Inbox and to the check queue.
+5. No answer. A timeout, an error, or a missing key leaves the label empty, and the email arrives as it
+   does with sorting off.
+
+A hidden email is not in the Inbox and is not forwarded. It does not bring an archived conversation
+back. In watch mode, labels are stored and nothing is hidden or held back.
+
+For step 4, the Worker sends Google the receiving address, its product line, the name and address of
+the sender, the reply-to addresses, the subject, the names of the attachments, and the first 8,000
+characters of the text. It never sends the contents of attachments or the raw email. See
+[SECURITY.md](../SECURITY.md#mail-sorting-and-google) for Google's terms.
+
+`mail-core/sorting` builds the request, reads the answer, and turns percentages into a label. It has no
+Worker types, so a script can import it. The request puts the whole email in one JSON string. In plain
+text, a sender can fake the end of the email and add a second one.
+
+Sorting uses three tables:
+
+- `sorting_versions` holds one document per version: the model, the instructions, the definitions, a
+  line about the product of each mailbox, the sender rules, and the cut-offs. Rows are only added.
+- `sorting_settings` holds one row with the mode and the live version. No row means off.
+- `message_labels` holds the label, who decided, the four percentages, the version, and the failure code
+  and time of a call. The automatic label is never overwritten by a move.
+
+`messages.low_priority_at` marks an email that is hidden as Low priority. Such an email has `inbox = 0`.
+The Low priority folder is outside Inbox, its unread count, and Archive. Its mail stays in All Mail,
+Starred, and search. Spam and Trash win over it.
+
+When the owner uses **Spam**, **Not spam**, or **Move to Inbox** in webmail, the same D1 batch stores that
+as the owner's label. The same move by an API token changes the folder and stores no owner label.
+
+The check queue returns the emails that Gemini was unsure about, and a sample of up to 10 hidden ones for
+each finished week, Monday to Monday in UTC. The sample is ordered by the random end of the message ID,
+so it is the same each time. Emails that a rule decided are never in the queue.
+
+The queue runs one minute behind, because an email is stored a few seconds after it is received. A call
+covers the time from one minute before its start date up to one minute before now. A caller that passes the
+time of its previous call as the start date misses nothing.
+
+No route changes the mode or a version. `vp run sorting` does that. See
+[the operations runbook](operations.md#mail-sorting).
 
 ## Linked attachments
 
