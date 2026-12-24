@@ -141,6 +141,7 @@ function describeChange({ email, entry, outcomes }: Change): string {
 }
 
 function describe(outcome: Decided): string {
+  if (outcome.kind === 'unsorted') return `${outcome.label}, ${PLACES[outcome.tier]}`
   const how =
     outcome.kind === 'settled'
       ? `by ${outcome.settledBy}`

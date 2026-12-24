@@ -905,6 +905,8 @@ An agent that judges an email adds one line to the list. The line holds no sende
   mail that is hidden is the worst mistake.
 - **All mail of the period.** For each version: hidden and shown mail, the check queue, the calls, and the cost.
   Mail that a blocking rule caught is counted as blocked, and Gemini is not asked about it.
+  An email that the Worker could not parse counts as shown, because no version ever judges it. `list` leaves such
+  mail out and prints how many.
 - **Changes.** Each email whose label or place changes, with its IDs and the percentage for Spam and Low
   priority together. Real mail that only the new version hides comes first.
 - **Held back.** A third of the list. An entry is in it when the last 12 characters of its message ID, read as a

@@ -202,6 +202,39 @@ describe('what decides before Gemini', () => {
     expect(rowOf(lines, 'new')).toEqual(['1', '0', '0', '0', '1', '0', '0.0000'])
   })
 
+  it('shows an email that the Worker could not parse, without a rule or a call', async () => {
+    const inbox = new FakeInbox()
+    const unparsed = inbox.receive({ at: NOW - DAY, from: 'ann@customer.test', isUnparsed: true })
+    const parsed = inbox.receive({ subject: 'parsed' })
+    const { asked, exitCode, lines } = await compare(inbox, {
+      entries: [judged(unparsed), judged(parsed)],
+      gemini: ({ subject }, version) =>
+        (subject === 'parsed') === (version === 'new') ? HIDDEN : WANTED,
+      new: { ...NEW, senderRules: [{ kind: 'domain', label: 'spam', value: 'customer.test' }] },
+    })
+    expect(asked.map(({ subject }) => subject)).toEqual(['parsed', 'parsed'])
+    expect(rowOf(lines, 'live')).toEqual(['1', '0', '0', '0', '1', '0', '0.0000'])
+    expect(rowOf(lines, 'new')).toEqual(['1', '0', '0', '0', '1', '0', '0.0000'])
+    expect(changesIn(lines)).toHaveLength(1)
+    expect(exitCode).toBe(2)
+  })
+
+  it.each([
+    ['another subject', { subject: 'Subject' }],
+    ['another text', { subject: 'No subject', text: 'Text' }],
+    [
+      'a message ID',
+      {
+        subject: 'No subject',
+        text: 'This message was captured, but its MIME content could not be parsed.',
+      },
+    ],
+  ])('asks about a parsed email with %s', async (_name, email) => {
+    const inbox = new FakeInbox()
+    const { asked } = await compare(inbox, { entries: [judged(inbox.receive(email))] })
+    expect(asked).toHaveLength(2)
+  })
+
   it('counts blocked mail of the period, and asks about it only when it is on the list', async () => {
     const inbox = new FakeInbox()
     inbox.addMailbox('old@example.test', true)

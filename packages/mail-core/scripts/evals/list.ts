@@ -79,7 +79,7 @@ export type ListEntry = Readonly<{
   decidedBy: Decider
 }>
 
-type Candidate = Readonly<{ entry: ListEntry; sender: string }>
+type Candidate = Readonly<{ entry: ListEntry; isUnparsed: boolean; sender: string }>
 type Judgement = Pick<ListEntry, 'decidedBy' | 'label' | 'reason'>
 
 export async function makeFirstList(io: EvalsIo): Promise<ListEntry[]> {
@@ -88,7 +88,8 @@ export async function makeFirstList(io: EvalsIo): Promise<ListEntry[]> {
   io.warn(`Reading ${counted(summaries.length, 'conversation')}.`)
   const conversations = await inbox.conversations(summaries.map(({ id }) => id))
   const own = new Set(inbox.mailboxes.map(({ address }) => address))
-  const found = conversations.flatMap((conversation) => findJudged(conversation, own))
+  const judged = conversations.flatMap((conversation) => findJudged(conversation, own))
+  const found = judged.filter(({ isUnparsed }) => !isUnparsed)
   const entries = capJunk(found)
     .map(({ entry }) => entry)
     .toSorted((left, right) => (left.messageId < right.messageId ? -1 : 1))
@@ -96,6 +97,9 @@ export async function makeFirstList(io: EvalsIo): Promise<ListEntry[]> {
     io,
     found.map(({ entry }) => entry),
     entries,
+  )
+  io.print(
+    `Left out, because the Worker could not parse them: ${counted(judged.length - found.length, 'email')}`,
   )
   return entries
 }
@@ -141,7 +145,13 @@ function findJudged(
     const judgement = message.direction === 'inbound' ? judge(message, isAnswered) : undefined
     return judgement === undefined
       ? []
-      : [{ entry: { messageId: message.id, threadId: id, ...judgement }, sender: senderOf(sender) }]
+      : [
+          {
+            entry: { messageId: message.id, threadId: id, ...judgement },
+            isUnparsed: message.isUnparsed,
+            sender: senderOf(sender),
+          },
+        ]
   })
 }
 

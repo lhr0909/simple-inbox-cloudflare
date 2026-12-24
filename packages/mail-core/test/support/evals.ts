@@ -46,6 +46,7 @@ interface StoredMessage {
   from: string
   id: string
   isTrashed: boolean
+  isUnparsed: boolean
   label: MessageLabel | null
   mailboxId: string
   sentAt: number
@@ -60,6 +61,7 @@ export interface NewEmail {
   from?: string
   isHeldBack?: boolean
   isTrashed?: boolean
+  isUnparsed?: boolean
   label?: MessageLabel | null
   mailbox?: string
   sentAt?: number
@@ -106,12 +108,15 @@ export class FakeInbox {
       from: email.from ?? `sam@sender-${this.#count}.test`,
       id,
       isTrashed: email.isTrashed ?? false,
+      isUnparsed: email.isUnparsed ?? false,
       label: email.label ?? null,
       mailboxId: mailbox.id,
       sentAt: email.sentAt ?? arrivedAt,
       spamReason: email.spamReason ?? null,
-      subject: email.subject ?? 'Subject',
-      text: email.text ?? 'Text',
+      subject: email.isUnparsed ? 'No subject' : (email.subject ?? 'Subject'),
+      text: email.isUnparsed
+        ? 'This message was captured, but its MIME content could not be parsed.'
+        : (email.text ?? 'Text'),
       threadId,
     })
     return { messageId: id, threadId }
@@ -139,6 +144,7 @@ export class FakeInbox {
       from: mailbox,
       id: this.#id(at),
       isTrashed: false,
+      isUnparsed: false,
       label: null,
       mailboxId: this.mailboxes.find(({ address }) => address === mailbox)!.id,
       sentAt: at,
@@ -218,6 +224,7 @@ export class FakeInbox {
       direction: message.direction,
       from: { address: message.from, displayName: null },
       id: message.id,
+      internetMessageId: message.isUnparsed ? null : `<${message.id}@example.test>`,
       preview: message.text,
       receivedAt:
         message.direction === 'inbound' ? new Date(message.arrivedAt).toISOString() : null,

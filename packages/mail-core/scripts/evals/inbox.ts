@@ -15,6 +15,7 @@ import {
 import { ThreadListResponseSchema, ThreadSummarySchema } from '@cloudflare-inbox/contracts/threads'
 
 import type { SortableEmail } from '../../src/sorting'
+import { isUnparsedEmail } from '../../src/unparsed'
 import {
   EvalsError,
   mapInParallel,
@@ -36,6 +37,7 @@ export type Message = Readonly<{
   content: SortableEmail
   direction: 'inbound' | 'outbound'
   id: string
+  isUnparsed: boolean
   label: MessageLabel | null
   spamReason: string | null
 }>
@@ -45,6 +47,7 @@ export type Conversation = Readonly<{ id: string; mailbox: Mailbox; messages: re
 export type ReceivedEmail = Readonly<{
   blocked: boolean
   content: SortableEmail
+  isUnparsed: boolean
   labelOfConversation: SortingLabel | undefined
   messageId: string
   receivedAt: number
@@ -71,6 +74,7 @@ const messageView = anyObject.extend({
   direction: field.direction,
   from: AddressSchema.strip(),
   id: field.id,
+  internetMessageId: field.internetMessageId,
   label: MessageLabelSchema.strip().nullable().default(null),
   receivedAt: field.receivedAt,
   recipients: MessageRecipientSchema.strip().array(),
@@ -167,6 +171,7 @@ export function receivedEmails({ id, mailbox, messages }: Conversation): Receive
       return {
         blocked: mailbox.blocked || (message.spamReason?.startsWith('blacklist_') ?? false),
         content: message.content,
+        isUnparsed: message.isUnparsed,
         labelOfConversation: ownerHadWritten
           ? hadSupport
             ? 'support'
@@ -199,6 +204,11 @@ function toMessage(message: ReturnType<typeof messageView.parse>, mailbox: Mailb
     },
     direction: message.direction,
     id: message.id,
+    isUnparsed: isUnparsedEmail({
+      internetMessageId: message.internetMessageId,
+      subject: message.subject,
+      text: message.textBody,
+    }),
     label: message.label,
     spamReason: message.spamReason,
   }

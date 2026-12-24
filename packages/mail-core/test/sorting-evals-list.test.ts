@@ -130,6 +130,22 @@ describe('the first evals list', () => {
     expect((await makeList(inbox)).entries).toEqual([])
   })
 
+  it('leaves out mail that the Worker could not parse, and counts it', async () => {
+    const inbox = new FakeInbox()
+    const from = 'ann@pitch.test'
+    for (let count = 0; count < 2; count += 1) inbox.receive({ ...MANUAL, from, isUnparsed: true })
+    inbox.receive({ ...MANUAL, from })
+    inbox.receive({ ...MANUAL, from })
+    inbox.answer(inbox.receive({ isUnparsed: true }).threadId, NOW)
+    inbox.receive({ isUnparsed: true })
+    const { entries, out } = await makeList(inbox)
+    expect(entries.map(({ reason }) => reason)).toEqual([
+      'marked as spam by hand',
+      'marked as spam by hand',
+    ])
+    expect(out).toContain('Left out, because the Worker could not parse them: 3 emails')
+  })
+
   it('keeps two junk emails of one organisation, and all its answered mail', async () => {
     const inbox = new FakeInbox()
     for (const from of ['a@pitch.test', 'b@mail.pitch.test', 'c@news.pitch.test']) {

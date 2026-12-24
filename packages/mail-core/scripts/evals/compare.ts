@@ -27,11 +27,12 @@ export const NOT_ASKED = 'not_asked'
 export const VERSIONS = ['live', 'new'] as const
 export type Version = (typeof VERSIONS)[number]
 
-export type Decided = SortingDecision &
-  (
-    | Readonly<{ kind: 'settled'; settledBy: 'conversation' | 'rule' }>
-    | Readonly<{ inputTokens: number | null; junk: number; kind: 'answered' }>
-  )
+const UNPARSED = { kind: 'unsorted', label: 'no label', tier: 'show' } as const
+
+export type Decided =
+  | (SortingDecision & Readonly<{ kind: 'settled'; settledBy: 'conversation' | 'rule' }>)
+  | (SortingDecision & Readonly<{ inputTokens: number | null; junk: number; kind: 'answered' }>)
+  | typeof UNPARSED
 export type Outcome = Decided | Failed
 
 type Selected = Readonly<{
@@ -156,6 +157,7 @@ async function readPeriod(
 }
 
 function settle(document: SortingDocument, email: ReceivedEmail): Decided | undefined {
+  if (email.isUnparsed) return UNPARSED
   const ruled = matchSenderRule(document.senderRules, email.content.from.address)
   if (ruled !== undefined) {
     return { kind: 'settled', label: ruled, settledBy: 'rule', tier: tierForRule(ruled) }
