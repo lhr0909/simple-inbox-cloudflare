@@ -76,8 +76,8 @@ owner. Missing and unauthorized objects share not-found responses where appropri
 
 ## Mail sorting and Google
 
-Mail sorting is off by default. While it is off, the application sends no mailbox content or metadata
-to an AI service.
+Mail sorting is off by default. While it is off, the Worker sends no mailbox content or metadata to an AI
+service. The operator command `sorting:evals compare` does, also while sorting is off.
 
 When sorting is on or set to watch only, the Worker asks Google's Gemini API about each new email that
 no blocking rule, sender rule, or conversation decides. It sends:
@@ -88,6 +88,10 @@ no blocking rule, sender rule, or conversation decides. It sends:
 
 It never sends the contents of attachments or the raw email. It tries once, for at most 3 seconds, and
 does not follow redirects. `GEMINI_API_KEY` is an optional secret that only the mail module receives.
+
+`sorting:evals compare` compares two versions before one goes live. It runs on the operator's computer with
+an API token and a Gemini key. It sends the same content for stored mail: the emails on its list and the mail
+of the last 30 days, once for each version. It writes no mail to disk and prints IDs, labels, and counts only.
 
 Use a key from a paid Gemini project. Under [Google's terms](https://aistudio.google.com/docs/terms),
 Google does not use paid requests to improve its products. Google keeps requests for 55 days

@@ -1,5 +1,6 @@
 import {
   DEFAULT_THREAD_FALLBACK_WINDOW_MS,
+  UNPARSED_EMAIL,
   matchBlacklist,
   appendReference,
   buildInboundRawKey,
@@ -968,8 +969,7 @@ function fallbackParsedMessage(
   mailDomain: string,
   receivedAt: number,
 ): NormalizedInboundMessage {
-  const text = 'This message was captured, but its MIME content could not be parsed.'
-  const rendered = renderSafeMessageContent({ source: 'inbound', text })
+  const rendered = renderSafeMessageContent({ source: 'inbound', text: UNPARSED_EMAIL.text })
   return {
     attachments: [],
     bcc: [],
@@ -981,7 +981,7 @@ function fallbackParsedMessage(
     references: [],
     replyTo: [],
     sentAt: receivedAt,
-    subject: 'No subject',
+    subject: UNPARSED_EMAIL.subject,
     text: rendered.text,
     to: [{ address: envelopeTo, displayName: null }],
   }

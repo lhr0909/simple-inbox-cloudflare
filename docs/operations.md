@@ -762,7 +762,7 @@ again. Wrangler still records 0010 as applied, so you must create them again by 
 
 ## Mail sorting
 
-Mail sorting is off by default. While it is off, nothing goes to Google. [SECURITY.md](../SECURITY.md#mail-sorting-and-google)
+Mail sorting is off by default. While it is off, the Worker sends nothing to Google. [SECURITY.md](../SECURITY.md#mail-sorting-and-google)
 lists what the Worker sends when it is on.
 
 Migration `0011_mail_sorting.sql` adds three empty tables, one index, and the empty column
@@ -832,6 +832,102 @@ vp run sorting use 1 --remote
 ```
 
 New mail uses that version at once. Labels on stored mail do not change.
+
+### Compare two versions
+
+Before a changed version goes live, compare it with the live one. The command shows what the change does to
+mail that the owner or an agent already judged, and to the last 30 days of mail. It changes nothing in Simple
+Inbox.
+
+**This command sends stored mail to Google, also while sorting is off.** Each email goes out twice, once for
+each version. [SECURITY.md](../SECURITY.md#mail-sorting-and-google) lists what a request contains.
+
+#### Set up
+
+Let a secret manager set these variables, so that no value is in your shell history:
+
+| Variable                    | Value                                                           |
+| --------------------------- | --------------------------------------------------------------- |
+| `SIMPLE_INBOX_API_BASE_URL` | The address of Simple Inbox with `/api` at the end              |
+| `SIMPLE_INBOX_TOKEN_READ`   | An API token for all inboxes with the `read` scope and no other |
+| `GEMINI_API_KEY`            | A key from a paid Gemini project. Only `compare` needs it       |
+
+Keep the files of this guide in a private place. The commands refuse to write into a copy of this repository,
+because the list and a real version must not become public. They also never replace a file.
+
+#### Run it
+
+1. Make the first list. Do this once:
+
+   ```sh
+   pnpm --silent sorting:evals list ../private/list.jsonl
+   ```
+
+   The list holds mail that the owner marked as spam, mail that a sender or domain rule caught, mail that the
+   owner moved by hand, and mail that the owner answered. It keeps at most two junk emails per sender.
+
+2. Write the live version to a file, then change that file:
+
+   ```sh
+   pnpm --silent sorting:evals live ../private/new.json
+   ```
+
+3. Compare the two:
+
+   ```sh
+   pnpm --silent sorting:evals compare --list ../private/list.jsonl --new ../private/new.json
+   ```
+
+If Simple Inbox has no live version, start from `pnpm --silent sorting default`. Then pass the document that
+counts as live with `--live <file>`.
+
+`--days` sets another number of days. `--until` sets the end of the period. The report prints the end that it
+used. To repeat a run on the same mail, pass that time as `--until`.
+
+#### Add an entry
+
+An agent that judges an email adds one line to the list. The line holds no sender, no subject, and no text:
+
+```text
+{"messageId":"01996f7a-7bcd-7abc-8def-3123456789ab","threadId":"01996f7a-7bcd-7abc-8def-2123456789ab","label":"support","reason":"asks for a refund","decidedBy":"agent"}
+```
+
+- `messageId` and `threadId` come from [the check queue](../apps/web/content/docs/api.mdx#check-queue) or from a
+  conversation.
+- `label` is `support`, `worth_reading`, `low_priority`, or `spam`. `real` means Support or Worth reading. An
+  answer by the owner proves only that.
+- `reason` is one line of at most 200 characters without an `@`. Do not quote the email.
+- `decidedBy` is `owner` only if the owner decided. The report counts the two apart.
+
+#### Read the report
+
+- **Judged mail.** For each version: how much real mail and how much junk is hidden, to check, or shown. Real
+  mail that is hidden is the worst mistake.
+- **All mail of the period.** For each version: hidden and shown mail, the check queue, the calls, and the cost.
+  Mail that a blocking rule caught is counted as blocked, and Gemini is not asked about it.
+  An email that the Worker could not parse counts as shown, because no version ever judges it. `list` leaves such
+  mail out and prints how many.
+- **Changes.** Each email whose label or place changes, with its IDs and the percentage for Spam and Low
+  priority together. Real mail that only the new version hides comes first.
+- **Held back.** A third of the list. An entry is in it when the last 12 characters of its message ID, read as a
+  hexadecimal number, divide by 3. The report gives only totals for it. Do not look up or open a held-back email
+  to improve a definition. Otherwise the totals no longer show how a version does on mail that nobody tuned it
+  for.
+
+The last line is the verdict:
+
+| Verdict        | Exit code | What to do                                                                                                                                                |
+| -------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REJECT`       | 2         | The new version hides more real mail than the live one. Change it, or drop it.                                                                            |
+| `NO VERDICT`   | 1         | An email got no answer, or a list entry cannot be read. Correct the entry, or run the command again. Every other error also ends with code 1.             |
+| `NOT REJECTED` | 0         | Show the owner every listed email. Save the version and switch to it only after the owner agrees. The counts alone can miss a version that is too strict. |
+
+Two limits:
+
+- A spam mark on an email that sorting never labelled counts as the owner's, also if an API token made it. Simple
+  Inbox does not store who made it.
+- An email that Gemini labels near a cut-off can change between two runs of the same version. To see how often,
+  pass the live version as `--live` and as `--new`.
 
 ### Failed calls
 

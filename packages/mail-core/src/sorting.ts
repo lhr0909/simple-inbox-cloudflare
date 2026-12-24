@@ -51,10 +51,12 @@ export function buildDecisionRequest(
         from:
           email.from.displayName === null
             ? `<${email.from.address}>`
-            : `${email.from.displayName} <${email.from.address}>`,
+            : `${email.from.displayName.trim()} <${email.from.address}>`,
         replyTo: email.replyTo,
         subject: email.subject,
-        attachments: email.attachments.map(({ filename, mediaType }) => filename || mediaType),
+        attachments: email.attachments.map(
+          ({ filename, mediaType }) => filename?.trim() || mediaType,
+        ),
         body: cutText(email.text, MAX_SORTED_BODY_LENGTH),
       },
     }),
