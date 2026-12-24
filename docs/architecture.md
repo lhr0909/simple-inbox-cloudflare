@@ -252,8 +252,8 @@ expiration rules must be disabled separately by the owner; code cannot override 
 
 ## Mail sorting
 
-Mail sorting is off by default. While it is off, an arriving email reads one settings row, and no
-mailbox content goes to an AI service.
+Mail sorting is off by default. While it is off, an arriving email reads one settings row, and the
+Worker sends no mailbox content to an AI service.
 
 `services/sorting.ts` in `packages/mail` runs after the raw email is saved and its conversation is
 found, and before the email is stored and forwarded. The first match decides:
@@ -278,7 +278,9 @@ characters of the text. It never sends the contents of attachments or the raw em
 [SECURITY.md](../SECURITY.md#mail-sorting-and-google) for Google's terms.
 
 `mail-core/sorting` builds the request, reads the answer, and turns percentages into a label. It has no
-Worker types, so a script can import it. The request puts the whole email in one JSON string. In plain
+Worker types, so a script can import it. `sorting:evals` in `packages/mail-core/scripts` does. It reads stored
+mail over the public API and sends the same request as the Worker, to
+[compare two versions](operations.md#compare-two-versions). The request puts the whole email in one JSON string. In plain
 text, a sender can fake the end of the email and add a second one.
 
 Sorting uses three tables:

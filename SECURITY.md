@@ -108,8 +108,9 @@ Treat all email content and metadata as hostile and sensitive:
 
 ### Mail sorting and Google
 
-Mail sorting is off by default. While it is off, the application sends no mailbox content, MIME,
-metadata, or attachments to an AI service.
+Mail sorting is off by default. While it is off, the Worker sends no mailbox content, MIME, metadata, or
+attachments to an AI service. One command on an operator's computer does, also while sorting is off:
+[`sorting:evals compare`](docs/operations.md#compare-two-versions).
 
 When sorting is on or set to watch only, the Worker sends a request to Google's Gemini API for each new
 email that no blocking rule, sender rule, or conversation decides. The request contains:
@@ -121,6 +122,12 @@ email that no blocking rule, sender rule, or conversation decides. The request c
 The request never contains the contents of attachments or the raw email. The Worker calls one fixed
 Google address, does not follow redirects, and tries once for at most 3 seconds. Logs hold codes, IDs,
 and times, and no part of the email or its label.
+
+`sorting:evals compare` sends the same content for stored mail: every email on its list and every email of
+the last 30 days that no blocking rule, sender rule, or conversation decides. It sends each one once for each
+of the two versions, and tries up to 5 times. It reads the mail with an API token and takes the token and the
+Gemini key from the environment. It writes no mail to disk and prints IDs, labels, and counts only. An API
+token with the `read` scope can read all mail of its inboxes, so keep it in a secret manager.
 
 `GEMINI_API_KEY` is an optional Worker secret. Only the mail module receives it. No API route can read
 it, turn sorting on, or change what is sent.
